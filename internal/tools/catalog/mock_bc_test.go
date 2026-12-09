@@ -1295,6 +1295,22 @@ func (mr *MockBigCommerceAPIMockRecorder) SearchVariants(ctx, params any) *gomoc
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SearchVariants", reflect.TypeOf((*MockBigCommerceAPI)(nil).SearchVariants), ctx, params)
 }
 
+// SearchVariantsPage mocks base method.
+func (m *MockBigCommerceAPI) SearchVariantsPage(ctx context.Context, params map[string]string, page, limit int) ([]bigcommerce.Variant, bigcommerce.Pagination, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "SearchVariantsPage", ctx, params, page, limit)
+	ret0, _ := ret[0].([]bigcommerce.Variant)
+	ret1, _ := ret[1].(bigcommerce.Pagination)
+	ret2, _ := ret[2].(error)
+	return ret0, ret1, ret2
+}
+
+// SearchVariantsPage indicates an expected call of SearchVariantsPage.
+func (mr *MockBigCommerceAPIMockRecorder) SearchVariantsPage(ctx, params, page, limit any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SearchVariantsPage", reflect.TypeOf((*MockBigCommerceAPI)(nil).SearchVariantsPage), ctx, params, page, limit)
+}
+
 // SetProductCustomFieldLocaleOverrides mocks base method.
 func (m *MockBigCommerceAPI) SetProductCustomFieldLocaleOverrides(ctx context.Context, in bigcommerce.SetProductCustomFieldOverridesInput) (*bigcommerce.ProductCustomFieldLocaleSnapshot, error) {
 	m.ctrl.T.Helper()

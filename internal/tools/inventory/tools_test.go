@@ -401,6 +401,21 @@ func (s *InventoryToolsSuite) TestListItemsPassesFilters() {
 	s.Equal(float64(1), data["total"])
 }
 
+// Responses echo only the filters the caller set, not every supported filter.
+func (s *InventoryToolsSuite) TestListItemsEchoesOnlySetFilters() {
+	s.mock.listItemsFn = func(_ context.Context, _ bigcommerce.InventoryItemListParams) ([]json.RawMessage, error) {
+		return []json.RawMessage{json.RawMessage(`{"variant_id":44}`)}, nil
+	}
+
+	res, err := s.callTool("inventory/items/list", map[string]any{
+		"skus": []any{"SKU-1"},
+	})
+	s.NoError(err)
+	s.False(res.IsError)
+	filters := s.parseJSON(res)["filters"].(map[string]any)
+	s.Equal(map[string]any{"skus": []any{"SKU-1"}}, filters)
+}
+
 func (s *InventoryToolsSuite) TestGetItem() {
 	s.mock.getItemFn = func(_ context.Context, variantID int) (json.RawMessage, error) {
 		s.Equal(44, variantID)

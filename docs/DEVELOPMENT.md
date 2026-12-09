@@ -100,7 +100,7 @@ These caps live in `internal/tools/catalog/` and are validated **before** any Bi
 | `catalog/products/create` | **R1**; optional inline `images` — each `image_url` is HTTP-probed (HEAD then GET, ~3s) before preview/create; non-2xx fails fast | `products_create.go`, `image_url_probe.go` |
 | `catalog/products/variants/metafields/bulk_set` / `bulk_delete` | one product, ≤ 50 variants | `products_variants_metafields_bulk.go` |
 | `catalog/products/variants/metafields/bulk_set_products` / `bulk_delete_products` | `product_ids ≤ 50`, total variant writes ≤ 500 | `products_variants_metafields_bulk.go` |
-| `catalog/variants/list` | `product_ids ≤ 100`, `variant_ids ≤ 100` | `variants_global.go` |
+| `catalog/variants/list` | `product_ids ≤ 100`, `variant_ids ≤ 100`; one page per call, `limit` default 50 / max 250 (no fetch-all, even with `list_all`) | `variants_global.go` |
 | `catalog/variants/bulk_update` | ≤ 200 rows per call (server chunks by `BC_VARIANT_BATCH_SIZE`) | `variants_global.go` |
 | `catalog/brands/delete` | **R3 destructive**; `DELETE /v3/catalog/brands/{id}`; products keep existing (brand link cleared); preview then confirm | `internal/tools/catalog/brands.go` |
 | `catalog/brands/image/set` | **R1**; sets `image_url` via brand update (BC fetches the public URL; multipart upload not supported); preview then confirm | `internal/tools/catalog/brands.go` |
@@ -374,6 +374,7 @@ Current MCP server components:
 2. Tier checks are implemented in **`internal/middleware/tiers.go`** (`TierEnforcer`).
 3. All R1+ tools require **`confirmed: true`** — enforced at registration time by the discovery registry.
 4. Log **operation, record count, correlation id** for audit (BC-API-Reference §4 `X-Correlation-Id` for chained calls).
+5. Keep responses bounded: every tool result lands in the model's context. List tools return **one page per call** with `limit`/`page` (or a cursor) and say whether there is more, rather than `GetAll` into a single response. When a response echoes its filters, pass them through **`shared.SetFilters`** so only the filters the caller set are shown.
 
 ---
 

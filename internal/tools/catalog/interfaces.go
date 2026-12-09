@@ -27,7 +27,8 @@ type BigCommerceAPI interface {
 	// Variants (batch)
 	ListVariantsForProduct(ctx context.Context, productID int) ([]bigcommerce.Variant, error)
 	ListVariantsByProductIDs(ctx context.Context, productIDs []int) ([]bigcommerce.Variant, error)
-	SearchVariants(ctx context.Context, params map[string]string) ([]bigcommerce.Variant, error)
+	SearchVariants(ctx context.Context, params map[string]string) ([]bigcommerce.Variant, error) // all pages; only for bounded id:in lookups (resolve, ≤ 25 ids)
+	SearchVariantsPage(ctx context.Context, params map[string]string, page, limit int) ([]bigcommerce.Variant, bigcommerce.Pagination, error)
 	BatchUpdateVariants(ctx context.Context, updates []bigcommerce.CatalogVariantUpdate) (*bigcommerce.BatchResult, error)
 
 	// Variants (single CRUD)
