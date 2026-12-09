@@ -493,6 +493,16 @@ func (p *PriceLists) handleUpdatePriceList(ctx context.Context, request mcp.Call
 	}
 
 	if !middleware.IsConfirmed(request) {
+		if hasLayers && len(layers) > 0 {
+			if users, scanErr := p.priceListsUsingAsLayer(ctx, priceListID); scanErr == nil && len(users) > 0 {
+				ids := make([]int, 0, len(users))
+				for _, u := range users {
+					ids = append(ids, u.ID)
+				}
+				warnings = append(warnings, fmt.Sprintf(
+					"this price list is itself a layer of price list(s) %v; nested layers are NOT evaluated, so the layers set here will be ignored when it is used as a fallback", ids))
+			}
+		}
 		preview := map[string]any{
 			"status":      "pending_confirmation",
 			"price_list":  current,

@@ -251,6 +251,20 @@ func (s *PriceListsToolsSuite) layerLists(ids ...int) []bigcommerce.PriceList {
 	return out
 }
 
+// expectLookupAndScan serves both ListPriceLists calls an update preview makes:
+// the layer lookup (IDs set) and the "is this list a layer elsewhere" scan (no IDs).
+func (s *PriceListsToolsSuite) expectLookupAndScan(lookup, all []bigcommerce.PriceList) {
+	s.mockBC.EXPECT().
+		ListPriceLists(gomock.Any(), gomock.Any()).
+		DoAndReturn(func(_ context.Context, p bigcommerce.PriceListListParams) ([]bigcommerce.PriceList, error) {
+			if len(p.IDs) > 0 {
+				return lookup, nil
+			}
+			return all, nil
+		}).
+		Times(2)
+}
+
 func layerObjs(ids ...int) []any {
 	out := make([]any, 0, len(ids))
 	for _, id := range ids {
@@ -341,7 +355,7 @@ func (s *PriceListsToolsSuite) TestUpdateLayersOnlyPreviewShowsReorderDiff() {
 		ID: 24, Name: "Primary", Active: true,
 		Layers: []bigcommerce.PriceListLayer{{PriceListID: 11}, {PriceListID: 12}},
 	}, nil)
-	s.mockBC.EXPECT().ListPriceLists(gomock.Any(), gomock.Any()).Return(s.layerLists(11, 12), nil)
+	s.expectLookupAndScan(s.layerLists(11, 12), s.layerLists(11, 12))
 
 	res, err := s.callTool("catalog/pricelists/update", map[string]any{
 		"price_list_id": float64(24),
@@ -365,7 +379,7 @@ func (s *PriceListsToolsSuite) TestUpdateReplacingWithSubsetWarnsAboutRemovedLay
 		ID: 24, Name: "Primary", Active: true,
 		Layers: []bigcommerce.PriceListLayer{{PriceListID: 11}, {PriceListID: 12}, {PriceListID: 13}},
 	}, nil)
-	s.mockBC.EXPECT().ListPriceLists(gomock.Any(), gomock.Any()).Return(s.layerLists(12), nil)
+	s.expectLookupAndScan(s.layerLists(12), s.layerLists(12))
 
 	res, err := s.callTool("catalog/pricelists/update", map[string]any{
 		"price_list_id": float64(24),
@@ -517,4 +531,39 @@ func (s *PriceListsToolsSuite) TestDeletePreviewWithoutLayerUsersHasNoWarning() 
 	data := s.parseJSON(res)
 	s.NotContains(data, "used_as_layer_by")
 	s.NotContains(data, "warning")
+}
+
+func (s *PriceListsToolsSuite) TestUpdateWarnsWhenLayerHasItsOwnLayers() {
+	s.mockBC.EXPECT().GetPriceList(gomock.Any(), 24).Return(&bigcommerce.PriceList{ID: 24, Name: "Primary", Active: true}, nil)
+	inner := s.layerLists(11)
+	inner[0].Layers = layersOf(99)
+	s.expectLookupAndScan(inner, inner)
+
+	res, err := s.callTool("catalog/pricelists/update", map[string]any{
+		"price_list_id": float64(24),
+		"layers":        layerObjs(11),
+	})
+	s.NoError(err)
+	data := s.parseJSON(res)
+	s.Contains(data["warnings"].([]any)[0], "nested layers are NOT evaluated")
+}
+
+func (s *PriceListsToolsSuite) TestUpdateWarnsWhenListIsItselfUsedAsLayer() {
+	s.mockBC.EXPECT().GetPriceList(gomock.Any(), 11).Return(&bigcommerce.PriceList{ID: 11, Name: "Lib 1", Active: true}, nil)
+	all := []bigcommerce.PriceList{
+		{ID: 11, Name: "Lib 1", Active: true},
+		{ID: 15, Name: "Primary", Active: true, Layers: layersOf(11)},
+		{ID: 12, Name: "Lib 2", Active: true},
+	}
+	s.expectLookupAndScan(s.layerLists(12), all)
+
+	res, err := s.callTool("catalog/pricelists/update", map[string]any{
+		"price_list_id": float64(11),
+		"layers":        layerObjs(12),
+	})
+	s.NoError(err)
+	data := s.parseJSON(res)
+	warning := data["warnings"].([]any)[0].(string)
+	s.Contains(warning, "itself a layer of price list(s) [15]")
+	s.Contains(warning, "will be ignored")
 }

@@ -113,7 +113,7 @@ func (p *PriceLists) describeLayers(ctx context.Context, layers []bigcommerce.Pr
 		}
 		if len(row.Layers) > 0 {
 			warnings = append(warnings, fmt.Sprintf(
-				"layer %d (%q) has its own layers; BigCommerce accepts this but does not document whether nested layers are evaluated", row.ID, row.Name))
+				"layer %d (%q) has its own layers, but nested layers are NOT evaluated: only the primary list's direct layers are used, so that list's own layers are ignored", row.ID, row.Name))
 		}
 	}
 	if len(missing) > 0 {

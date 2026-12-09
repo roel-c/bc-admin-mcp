@@ -440,7 +440,8 @@ Scope required: `store_price_lists`
 - Maximum **5** layers (a 6th returns 422 `The number of layers cannot exceed 5.`). The OpenAPI text saying 1 is stale.
 - PUT semantics: omitted = unchanged, `[]` = remove all, non-empty = **replaces** the whole set. `null` also clears silently, so the MCP rejects it.
 - API 422s: self-reference, duplicate ids, nonexistent id.
-- Accepted without error: inactive layer (kept, skipped at resolution), deactivating a primary that has layers, a layer that has its own layers (nested resolution is undocumented).
+- Accepted without error: inactive layer (kept, skipped at resolution), deactivating a primary that has layers, and nested layers — including circular references (X → Y → X, and a 3-list cycle) — but the platform does **not** resolve through them.
+- **Nested layers are not evaluated** (Pricing API probe, 2026-12-09: P→[A,B], A→[C], C→[D]). A price held only in C or D resolved to the catalog price; a variant priced in both B and C resolved to B (direct layer), not C. Only the primary's direct layers are used; a list's own `layers` are ignored when it is used as someone else's layer.
 - **Deleting a list that is a layer succeeds silently** and BigCommerce removes it from the primary's `layers`. The MCP delete preview scans all lists and warns.
 - Only the primary list needs an assignment; fallback lists need none.
 - `prices_entered_with_tax` is not returned on price lists, and sending it on create returned 422 (`error.expected.jsstring`). Inclusive/exclusive mismatches are therefore left to the API's 422.
