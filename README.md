@@ -339,7 +339,7 @@ A human-browsable snapshot of every tool path, for skimming without a running se
 | `catalog/pricelists/delete` | R3 | Destructive `DELETE /v3/pricelists/{price_list_id}`; preview lists price lists that use it as a layer; confirm |
 | `catalog/pricelists/resolve` | R0 | Read-only: Pricing API (`POST /v3/pricing/products`) price for up to 25 variants in a channel/customer-group/currency context, attributed to the primary list, a fallback layer, or the catalog |
 | `catalog/pricelists/records/list` | R0 | `GET /v3/pricelists/{price_list_id}/records` with variant/product/SKU/currency filters and offset/cursor pagination |
-| `catalog/pricelists/records/upsert` | R2 | `PUT /v3/pricelists/{price_list_id}/records` (max **100** rows/tool call); preview → confirm; serial write policy |
+| `catalog/pricelists/records/upsert` | R2 | `PUT /v3/pricelists/{price_list_id}/records` (max **1000** rows/tool call, the API limit); preview → confirm; serial write policy; not atomic — a failure reports rows saved and the failed row indices |
 | `catalog/pricelists/records/delete` | R2 | Selector-based `DELETE /v3/pricelists/{price_list_id}/records` (requires `variant_ids` or `skus`); preview → confirm |
 | `catalog/pricelists/assignments/list` | R0 | `GET /v3/pricelists/assignments` with id/price_list/customer_group/channel filters and offset/cursor pagination |
 | `catalog/pricelists/assignments/create_batch` | R2 | `POST /v3/pricelists/assignments` (max **25** rows/tool call); preview → confirm |

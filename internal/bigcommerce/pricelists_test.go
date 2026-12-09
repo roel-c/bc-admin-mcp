@@ -3,6 +3,7 @@ package bigcommerce
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -184,4 +185,26 @@ func TestUpdatePriceListSendsLayersBody(t *testing.T) {
 	require.NoError(t, err)
 	require.JSONEq(t, `{"layers":[]}`, got)
 	require.Empty(t, out.Layers)
+}
+
+func TestParsePartialBulkFailure(t *testing.T) {
+	body := `{"status":422,"title":"Bulk operation has failed","errors":{"12.variant_id":"b","2.price":"a","oops":"c"},"meta":{"saved_records":2}}`
+	f, ok := ParsePartialBulkFailure(fmt.Errorf("wrapped: %w", &APIError{StatusCode: 422, Body: []byte(body)}))
+	require.True(t, ok)
+	require.Equal(t, 2, f.SavedRecords)
+	require.Equal(t, []BulkRowError{
+		{Index: -1, Field: "oops", Message: "c"},
+		{Index: 2, Field: "price", Message: "a"},
+		{Index: 12, Field: "variant_id", Message: "b"},
+	}, f.RowErrors, "sorted by index; numeric index split from field")
+
+	_, ok = ParsePartialBulkFailure(&APIError{StatusCode: 413, Body: []byte(`{"title":"too large","errors":{}}`)})
+	require.False(t, ok, "no saved_records and no row errors")
+
+	_, ok = ParsePartialBulkFailure(fmt.Errorf("network down"))
+	require.False(t, ok)
+
+	f, ok = ParsePartialBulkFailure(&APIError{StatusCode: 422, Body: []byte(`{"errors":{},"meta":{"saved_records":0}}`)})
+	require.True(t, ok)
+	require.Equal(t, 0, f.SavedRecords, "saved_records 0 is a real answer, not unknown")
 }

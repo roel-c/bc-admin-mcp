@@ -161,24 +161,81 @@ func (s *PriceListsToolsSuite) TestDeleteRecordsRequiresSelector() {
 	s.Contains(text, "at least one of variant_ids or skus is required")
 }
 
-func (s *PriceListsToolsSuite) TestUpsertRecordsCap() {
-	records := make([]any, 0, 101)
-	for i := 1; i <= 101; i++ {
+func upsertRows(n int) []any {
+	records := make([]any, 0, n)
+	for i := 1; i <= n; i++ {
 		records = append(records, map[string]any{
 			"variant_id": float64(i),
 			"currency":   "usd",
 			"price":      float64(9.99),
 		})
 	}
+	return records
+}
 
+func (s *PriceListsToolsSuite) TestUpsertRecordsCap() {
 	res, err := s.callTool("catalog/pricelists/records/upsert", map[string]any{
 		"price_list_id": float64(9),
-		"records":       records,
+		"records":       upsertRows(1001),
 	})
 	s.NoError(err)
 	s.True(res.IsError)
 	text := res.Content[0].(mcp.TextContent).Text
-	s.Contains(text, "maximum 100 rows")
+	s.Contains(text, "maximum 1000 rows")
+}
+
+func (s *PriceListsToolsSuite) TestUpsertRecordsAcceptsUpToAPILimit() {
+	res, err := s.callTool("catalog/pricelists/records/upsert", map[string]any{
+		"price_list_id": float64(9),
+		"records":       upsertRows(1000),
+	})
+	s.NoError(err)
+	s.False(res.IsError)
+	data := s.parseJSON(res)
+	s.Equal("pending_confirmation", data["status"])
+	s.Equal(float64(1000), data["record_count"])
+}
+
+func (s *PriceListsToolsSuite) TestUpsertRecordsReportsPartialFailure() {
+	body := `{"status":422,"title":"Bulk operation has failed","errors":{"1.variant_id":"The variant with id ` + "`99`" + ` does not exist."},"meta":{"saved_records":1}}`
+	s.mockBC.EXPECT().
+		UpsertPriceListRecords(gomock.Any(), 9, gomock.Any()).
+		Return(&bigcommerce.APIError{StatusCode: 422, Body: []byte(body)})
+
+	res, err := s.callTool("catalog/pricelists/records/upsert", map[string]any{
+		"price_list_id": float64(9),
+		"records": []any{
+			map[string]any{"variant_id": float64(5), "currency": "usd", "price": float64(1)},
+			map[string]any{"variant_id": float64(99), "currency": "usd", "price": float64(2)},
+			map[string]any{"variant_id": float64(6), "currency": "usd", "price": float64(3)},
+		},
+		"confirmed": true,
+	})
+	s.NoError(err)
+	s.True(res.IsError)
+	text := res.Content[0].(mcp.TextContent).Text
+	s.Contains(text, "does not roll back")
+	s.Contains(text, "1 of 3 rows were saved")
+	s.Contains(text, "records[1] (variant_id=99, currency=usd)")
+	s.Contains(text, "does not exist")
+	s.Contains(text, "resend only the failed rows")
+}
+
+func (s *PriceListsToolsSuite) TestUpsertRecordsPlainErrorStaysPlain() {
+	s.mockBC.EXPECT().
+		UpsertPriceListRecords(gomock.Any(), 9, gomock.Any()).
+		Return(&bigcommerce.APIError{StatusCode: 413, Body: []byte(`{"status":413,"title":"The request payload is too large."}`)})
+
+	res, err := s.callTool("catalog/pricelists/records/upsert", map[string]any{
+		"price_list_id": float64(9),
+		"records":       upsertRows(2),
+		"confirmed":     true,
+	})
+	s.NoError(err)
+	s.True(res.IsError)
+	text := res.Content[0].(mcp.TextContent).Text
+	s.Contains(text, "upsert price list records:")
+	s.NotContains(text, "rows were saved")
 }
 
 func (s *PriceListsToolsSuite) TestCreateAssignmentsBatchCap() {

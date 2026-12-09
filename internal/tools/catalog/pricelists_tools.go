@@ -14,7 +14,9 @@ import (
 )
 
 const (
-	maxPriceListRecordUpsertRows = 100
+	// maxPriceListRecordUpsertRows is the API limit for PUT /pricelists/{id}/records
+	// (verified: 1000 accepted, 1001 returns 413).
+	maxPriceListRecordUpsertRows = 1000
 	maxPriceListAssignmentBatch  = 25
 	priceListPreviewSampleRows   = 5
 )
@@ -159,7 +161,7 @@ func (p *PriceLists) RegisterTools(reg *discovery.Registry) {
 		Summary:     "Upsert records in one price list",
 		Description: "PUT /v3/pricelists/{price_list_id}/records. High-risk pricing write; preview first then confirmed=true.",
 		Tool: mcp.NewTool("catalog_pricelists_records_upsert",
-			mcp.WithDescription("Upsert price list records for one list. Max 100 rows per call. Preview then confirmed=true."),
+			mcp.WithDescription("Upsert price list records for one list. Max 1000 rows per call. Not atomic: rows before a failing row are saved, and a failure reports how many. Preview then confirmed=true."),
 			mcp.WithNumber("price_list_id", mcp.Description("Price list ID."), mcp.Required()),
 			mcp.WithArray("records",
 				mcp.Description("Record rows [{variant_id|sku, currency, price|sale_price|retail_price|map_price, bulk_pricing_tiers?}]."),
@@ -658,6 +660,9 @@ func (p *PriceLists) handleUpsertPriceListRecords(ctx context.Context, request m
 	}
 
 	if err := p.bc.UpsertPriceListRecords(ctx, priceListID, records); err != nil {
+		if failure, ok := bigcommerce.ParsePartialBulkFailure(err); ok {
+			return toolError("%s", describeRecordUpsertFailure(len(records), records, failure)), nil
+		}
 		return toolError("upsert price list records: %v", err), nil
 	}
 	return toolJSON(map[string]any{

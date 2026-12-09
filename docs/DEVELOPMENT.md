@@ -65,7 +65,7 @@ Always honor response headers; **the MCP server does not raise plan-specific cei
 
 | Endpoint pattern | Concurrent calls | Batch inner size |
 |------------------|------------------|-------------------|
-| `/v3/pricelists/{id}/records` (upsert) | **1 — serial only** | Endpoint supports large batches; MCP tool currently caps at **100** rows/call for safety |
+| `/v3/pricelists/{id}/records` (upsert) | **1 — serial only** | Endpoint accepts up to **1000** rows/request (1001 → 413); MCP tool caps at **1000** rows/call. Not atomic — see 6.6 |
 | `/v3/catalog/products` batch PUT | Recommend **≤ 3** parallel batch requests | **10** products per request |
 | `/v3/catalog/variants` batch PUT | Recommend **≤ 3** parallel | **10** per request |
 | `/v3/inventory/items` and `/v3/inventory/adjustments` | Recommend **≤ 5** parallel | **10** rows per request |

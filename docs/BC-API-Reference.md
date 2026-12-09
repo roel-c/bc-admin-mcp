@@ -446,7 +446,9 @@ Scope required: `store_price_lists`
 - Only the primary list needs an assignment; fallback lists need none.
 - `prices_entered_with_tax` is not returned on price lists, and sending it on create returned 422 (`error.expected.jsstring`). Inclusive/exclusive mismatches are therefore left to the API's 422.
 
-All write operations are preview→confirm, and `catalog/pricelists/records/upsert` is R2 with a conservative **100-row** cap per tool call and serial execution policy.
+All write operations are preview→confirm, and `catalog/pricelists/records/upsert` is R2 with a **1000-row** cap per tool call (the API limit) and serial execution policy.
+
+**Bulk upsert limits and failures** — verified against the live API (2026-12-09): 1000 rows per `PUT /v3/pricelists/{id}/records` are accepted and 1001 returns `413` ("The maximum items allowed in the array is 1000"). The bulk write is **not atomic**: a failing row returns `422 Bulk operation has failed` with `errors: {"<0-based row>.<field>": message}` and `meta.saved_records: N`, and the valid rows are written. The MCP reports the saved count and the failed row indices so only those rows are resent. The same variant + currency twice in one payload is accepted without error.
 
 ---
 
