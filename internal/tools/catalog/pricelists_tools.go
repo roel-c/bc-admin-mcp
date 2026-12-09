@@ -258,6 +258,8 @@ func (p *PriceLists) RegisterTools(reg *discovery.Registry) {
 		),
 		Handler: p.handleDeletePriceListAssignments,
 	})
+
+	p.registerResolveTool(reg)
 }
 
 func (p *PriceLists) handleListPriceLists(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {

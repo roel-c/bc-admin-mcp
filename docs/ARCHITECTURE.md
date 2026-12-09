@@ -523,7 +523,7 @@ catalog/                    — Product catalog: products, categories, brands, v
   catalog/variants/         — Global variant list (GET) and batch update (PUT); product CRUD under catalog/products/variants
   catalog/channels/         — Management GET/PUT /v3/channels (storefront IDs, MSF awareness, name/status updates)
     catalog/channels/listings/ — Channel product listings: list, create (POST), update (PUT)
-  catalog/pricelists/       — Price list CRUD, incl. cascading `layers` (fallback lists, max 5)
+  catalog/pricelists/       — Price list CRUD, incl. cascading `layers` (fallback lists, max 5); `resolve` = Pricing API price + source attribution
     catalog/pricelists/records/ — Price record list/upsert/delete for one price list
     catalog/pricelists/assignments/ — Assignment list/create_batch/upsert/delete
 customers/                  — Customer-domain operations: records, groups, attributes, settings, consent, segmentation
