@@ -17,6 +17,11 @@ const (
 	maxVariantGlobalProductIDs = 100
 	maxVariantGlobalVariantIDs = 100
 	maxVariantGlobalBulkRows   = 200
+
+	// One page per call keeps a response bounded: a store-wide list_all once
+	// returned ~900 variants (~59K chars) because every page was fetched.
+	defaultVariantGlobalPageLimit = 50
+	maxVariantGlobalPageLimit     = 250 // BigCommerce's per-page maximum
 )
 
 // VariantGlobalSearchFilters maps tool params to GET /v3/catalog/variants query keys.
@@ -58,11 +63,17 @@ func (g *GlobalVariants) RegisterTools(reg *discovery.Registry) {
 		Tool: mcp.NewTool("catalog_variants_list",
 			mcp.WithDescription(
 				"Search variants globally. Provide at least one filter (product_id, product_ids, variant_id, variant_ids, sku, sku_like) "+
-					"or list_all=true. product_ids and variant_ids are capped at 100 IDs per request.",
+					"or list_all=true. product_ids and variant_ids are capped at 100 IDs per request. "+
+					"Returns one page (limit default "+strconv.Itoa(defaultVariantGlobalPageLimit)+", max "+strconv.Itoa(maxVariantGlobalPageLimit)+
+					"); when has_more is true, call again with page=next_page.",
 			),
 			mcp.WithBoolean("list_all",
-				mcp.Description("Set to true to paginate through all variants (subject to server max total records cap)."),
+				mcp.Description("Set to true to list variants without a filter (still one page per call)."),
 			),
+			mcp.WithNumber("limit",
+				mcp.Description("Variants per page, 1-"+strconv.Itoa(maxVariantGlobalPageLimit)+" (default "+strconv.Itoa(defaultVariantGlobalPageLimit)+")."),
+			),
+			mcp.WithNumber("page", mcp.Description("1-based page number (default 1).")),
 			mcp.WithNumber("product_id",
 				mcp.Description("Single product ID. Mutually exclusive with product_ids."),
 			),
@@ -159,15 +170,41 @@ func (g *GlobalVariants) handleGlobalList(ctx context.Context, request mcp.CallT
 		return toolError("%s", err.Error()), nil
 	}
 
-	variants, err := g.bc.SearchVariants(ctx, params)
+	limit, hasLimit, err := readOptionalPositiveInt(args, "limit")
+	if err != nil {
+		return toolError("%s", err.Error()), nil
+	}
+	if !hasLimit {
+		limit = defaultVariantGlobalPageLimit
+	}
+	if limit > maxVariantGlobalPageLimit {
+		return toolError("limit must be at most %d", maxVariantGlobalPageLimit), nil
+	}
+	page, hasPage, err := readOptionalPositiveInt(args, "page")
+	if err != nil {
+		return toolError("%s", err.Error()), nil
+	}
+	if !hasPage {
+		page = 1
+	}
+
+	variants, pg, err := g.bc.SearchVariantsPage(ctx, params, page, limit)
 	if err != nil {
 		return toolError("failed to list variants: %v", err), nil
 	}
 
-	return toolJSON(map[string]any{
-		"total":    len(variants),
+	out := map[string]any{
+		"total":    pg.Total,
+		"count":    len(variants),
+		"page":     page,
+		"limit":    limit,
+		"has_more": page < pg.TotalPages,
 		"variants": variants,
-	})
+	}
+	if page < pg.TotalPages {
+		out["next_page"] = page + 1
+	}
+	return toolJSON(out)
 }
 
 func parseIntArrayParam(raw any, name string, maxLen int) ([]int, error) {
