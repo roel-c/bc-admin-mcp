@@ -161,7 +161,7 @@ func (p *PriceLists) RegisterTools(reg *discovery.Registry) {
 		Summary:     "Upsert records in one price list",
 		Description: "PUT /v3/pricelists/{price_list_id}/records. High-risk pricing write; preview first then confirmed=true.",
 		Tool: mcp.NewTool("catalog_pricelists_records_upsert",
-			mcp.WithDescription("Upsert price list records for one list. Max 1000 rows per call. Not atomic: rows before a failing row are saved, and a failure reports how many. Preview then confirmed=true."),
+			mcp.WithDescription("Upsert price list records for one list. Max 1000 rows per call. Not atomic: valid rows are saved even when others fail, and a failure lists the failed rows. Preview then confirmed=true. For rows in several lists, use catalog/pricelists/records/upsert_cross_list."),
 			mcp.WithNumber("price_list_id", mcp.Description("Price list ID."), mcp.Required()),
 			mcp.WithArray("records",
 				mcp.Description("Record rows [{variant_id|sku, currency, price|sale_price|retail_price|map_price, bulk_pricing_tiers?}]."),
@@ -264,6 +264,7 @@ func (p *PriceLists) RegisterTools(reg *discovery.Registry) {
 	})
 
 	p.registerResolveTool(reg)
+	p.registerCrossListUpsertTool(reg)
 }
 
 func (p *PriceLists) handleListPriceLists(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -958,6 +959,10 @@ func parsePriceListRecordRow(obj map[string]any, idx int) (bigcommerce.PriceList
 	}
 	if !hasVariant && row.SKU == "" {
 		return row, fmt.Errorf("records[%d] must include variant_id or sku", idx)
+	}
+	if hasVariant && row.SKU != "" {
+		// BigCommerce rejects the row (422 "cannot both be set").
+		return row, fmt.Errorf("records[%d]: give variant_id or sku, not both", idx)
 	}
 
 	curRaw, ok := obj["currency"]

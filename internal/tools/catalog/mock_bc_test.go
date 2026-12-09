@@ -1593,6 +1593,20 @@ func (mr *MockBigCommerceAPIMockRecorder) UpsertPriceListRecords(ctx, priceListI
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpsertPriceListRecords", reflect.TypeOf((*MockBigCommerceAPI)(nil).UpsertPriceListRecords), ctx, priceListID, records)
 }
 
+// UpsertPriceListRecordsBatch mocks base method.
+func (m *MockBigCommerceAPI) UpsertPriceListRecordsBatch(ctx context.Context, records []bigcommerce.PriceListRecordBatchUpsert) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "UpsertPriceListRecordsBatch", ctx, records)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// UpsertPriceListRecordsBatch indicates an expected call of UpsertPriceListRecordsBatch.
+func (mr *MockBigCommerceAPIMockRecorder) UpsertPriceListRecordsBatch(ctx, records any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpsertPriceListRecordsBatch", reflect.TypeOf((*MockBigCommerceAPI)(nil).UpsertPriceListRecordsBatch), ctx, records)
+}
+
 // UpsertProductChannelAssignments mocks base method.
 func (m *MockBigCommerceAPI) UpsertProductChannelAssignments(ctx context.Context, assignments []bigcommerce.ProductChannelAssignment) error {
 	m.ctrl.T.Helper()

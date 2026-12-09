@@ -257,6 +257,7 @@ func TestFullRegistrationCatalogPriceListSubtreeIsFullyRegistered(t *testing.T) 
 		"catalog/pricelists/get",
 		"catalog/pricelists/create",
 		"catalog/pricelists/update",
+		"catalog/pricelists/records/upsert_cross_list",
 		"catalog/pricelists/delete",
 		"catalog/pricelists/resolve",
 		"catalog/pricelists/records/list",

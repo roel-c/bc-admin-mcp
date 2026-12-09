@@ -421,6 +421,8 @@ Scope required: `store_price_lists`
 | GET | `/v3/pricelists/{id}/records` | Get all price records | Paginated |
 | PUT | `/v3/pricelists/{id}/records` | Upsert price records (bulk) | Serial — no parallel |
 | DELETE | `/v3/pricelists/{id}/records` | Delete price records | |
+| PUT | `/v3/pricelists/records` | Upsert price records across several lists (batch) | Top-level array; each row carries `price_list_id`, `currency`, `variant_id` or `sku` (not both). Max **1000** rows (1001 → 413). Concurrency limit 1 per store. Not atomic: 422 with `errors{"<idx>.<field>"}` + `meta.saved_records`, valid rows written (incl. rows for an unknown list failing alone). A new record needs `price`; an existing one can take `sale_price` alone. Missing `currency` → 400 (2026-12-09 probe) |
+| POST | `/v3/pricelists/records` | Create price records across several lists (batch) | Max 100 rows, concurrency 10; a conflict with an existing record rolls back the whole batch (per docs). No MCP tool |
 | GET | `/v3/pricelists/records` | _Not usable_ | Returns `400 Input is invalid` for every filter combination tried (2026-12-09 probe) — appears to be parsed as `/{price_list_id}/…`. Do not build on it; read per list via `/{id}/records` |
 | GET | `/v3/pricelists/assignments` | List price list assignments | |
 | POST | `/v3/pricelists/assignments` | Create price list assignments (batch) | Batch limit 25 |
@@ -432,6 +434,7 @@ Scope required: `store_price_lists`
 
 - `catalog/pricelists/*` (list/get/create/update/delete)
 - `catalog/pricelists/records/*` (list/upsert/delete). `records/delete` takes `variant_ids` / `skus` / `currency`, and also accepts the API's own `variant_id:in` / `sku:in` as aliases (handled in code but not declared in the tool schema, since no tool here declares colon-named properties and some clients reject `:` in schema property names; documented in the tool description instead)
+- `catalog/pricelists/records/upsert_cross_list` — the cross-list `PUT /v3/pricelists/records` (≤ 1000 rows, preview summarizes each target list)
 - `catalog/pricelists/assignments/*` (list/create_batch/upsert/delete)
 
 **Cascading price lists (`layers`)** — verified against the live API (2026-12-09):

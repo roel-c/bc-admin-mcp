@@ -208,3 +208,55 @@ func TestParsePartialBulkFailure(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, 0, f.SavedRecords, "saved_records 0 is a real answer, not unknown")
 }
+
+func TestUpsertPriceListRecordsBatchSendsFlatRowsToCrossListPath(t *testing.T) {
+	calls := 0
+	c := newTestPromotionsClient(t, roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		calls++
+		require.Equal(t, http.MethodPut, req.Method)
+		require.Equal(t, "/stores/hash/v3/pricelists/records", req.URL.Path)
+		raw, err := io.ReadAll(req.Body)
+		require.NoError(t, err)
+		require.JSONEq(t,
+			`[{"price_list_id":11,"variant_id":5,"currency":"usd","price":1.5},{"price_list_id":12,"sku":"A","currency":"usd","sale_price":2}]`,
+			string(raw), "the embedded record fields are flattened beside price_list_id")
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"data":{},"meta":{}}`)), Header: http.Header{}}, nil
+	}))
+
+	p, sp := 1.5, 2.0
+	err := c.UpsertPriceListRecordsBatch(context.Background(), []PriceListRecordBatchUpsert{
+		{PriceListID: 11, PriceListRecordUpsert: PriceListRecordUpsert{VariantID: 5, Currency: "usd", Price: &p}},
+		{PriceListID: 12, PriceListRecordUpsert: PriceListRecordUpsert{SKU: "A", Currency: "usd", SalePrice: &sp}},
+	})
+	require.NoError(t, err)
+	require.Equal(t, 1, calls)
+}
+
+func TestUpsertPriceListRecordsBatchRejectsEmpty(t *testing.T) {
+	c := newTestPromotionsClient(t, roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		t.Fatalf("unexpected HTTP call: %s %s", req.Method, req.URL.String())
+		return nil, nil
+	}))
+	require.Error(t, c.UpsertPriceListRecordsBatch(context.Background(), nil))
+}
+
+func TestSearchVariantsPageRequestsOnePage(t *testing.T) {
+	calls := 0
+	c := newTestPromotionsClient(t, roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		calls++
+		require.Equal(t, "/stores/hash/v3/catalog/variants", req.URL.Path)
+		q := req.URL.Query()
+		require.Equal(t, "3", q.Get("page"))
+		require.Equal(t, "2", q.Get("limit"))
+		require.Equal(t, "10,11", q.Get("product_id:in"))
+		body := `{"data":[{"id":5,"product_id":10}],"meta":{"pagination":{"total":898,"count":1,"per_page":2,"current_page":3,"total_pages":449}}}`
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Header: http.Header{}}, nil
+	}))
+
+	vs, pg, err := c.SearchVariantsPage(context.Background(), map[string]string{"product_id:in": "10,11"}, 3, 2)
+	require.NoError(t, err)
+	require.Len(t, vs, 1)
+	require.Equal(t, 898, pg.Total)
+	require.Equal(t, 449, pg.TotalPages)
+	require.Equal(t, 1, calls, "one page, never the whole catalog")
+}

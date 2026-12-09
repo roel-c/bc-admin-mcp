@@ -13,11 +13,22 @@ const (
 	maxRowErrorMessageRune = 200
 )
 
-// recordUpsertFailureResult shapes a failed bulk upsert like the repo's other
-// bulk handlers (status partial_success / failed, counts, failed[] by index).
-// BigCommerce does not roll bulk upserts back, so rows outside failed[] were
-// written and a retry must resend only the failed rows.
+// recordUpsertFailureResult shapes a failed per-list bulk upsert like the
+// repo's other bulk handlers (status partial_success / failed, counts,
+// failed[] by index).
 func recordUpsertFailureResult(priceListID int, records []bigcommerce.PriceListRecordUpsert, f *bigcommerce.PartialBulkFailure) map[string]any {
+	out := bulkRecordFailureResult(len(records), func(i int) map[string]any {
+		return recordRef(records[i])
+	}, f)
+	out["price_list_id"] = priceListID
+	return out
+}
+
+// bulkRecordFailureResult builds the failure result for any non-atomic
+// records upsert. BigCommerce does not roll these back, so rows outside
+// failed[] were written and a retry must resend only the failed rows. ref
+// returns the identifying fields of row i (i is always < count).
+func bulkRecordFailureResult(count int, ref func(i int) map[string]any, f *bigcommerce.PartialBulkFailure) map[string]any {
 	failedIdx := map[int]bool{}
 	failed := make([]map[string]any, 0, min(len(f.RowErrors), maxReportedRowErrors))
 	for _, e := range f.RowErrors {
@@ -30,25 +41,20 @@ func recordUpsertFailureResult(priceListID int, records []bigcommerce.PriceListR
 		row := map[string]any{"field": e.Field, "error": truncateRunes(e.Message, maxRowErrorMessageRune)}
 		if e.Index >= 0 {
 			row["index"] = e.Index
-			if e.Index < len(records) {
-				r := records[e.Index]
-				if r.VariantID != 0 {
-					row["variant_id"] = r.VariantID
-				} else {
-					row["sku"] = r.SKU
+			if e.Index < count {
+				for k, v := range ref(e.Index) {
+					row[k] = v
 				}
-				row["currency"] = r.Currency
 			}
 		}
 		failed = append(failed, row)
 	}
 
 	out := map[string]any{
-		"price_list_id": priceListID,
-		"record_count":  len(records),
-		"failed_count":  len(failedIdx),
-		"failed":        failed,
-		"message":       "BigCommerce does not roll back bulk upserts: rows not listed in failed were written. Fix the failed rows and resend only those.",
+		"record_count": count,
+		"failed_count": len(failedIdx),
+		"failed":       failed,
+		"message":      "BigCommerce does not roll back bulk upserts: rows not listed in failed were written. Fix the failed rows and resend only those.",
 	}
 	if n := len(f.RowErrors) - len(failed); n > 0 {
 		out["failed_truncated"] = n
@@ -63,9 +69,20 @@ func recordUpsertFailureResult(priceListID int, records []bigcommerce.PriceListR
 	default:
 		out["status"] = "failed"
 		out["saved_count"] = nil
-		out["message"] = "BigCommerce did not report how many rows were saved, and it does not roll back bulk upserts: re-read the list's records before resending."
+		out["message"] = "BigCommerce did not report how many rows were saved, and it does not roll back bulk upserts: re-read the records before resending."
 	}
 	return out
+}
+
+// recordRef is a record's identifying fields for failure and warning output.
+func recordRef(r bigcommerce.PriceListRecordUpsert) map[string]any {
+	ref := map[string]any{"currency": r.Currency}
+	if r.VariantID != 0 {
+		ref["variant_id"] = r.VariantID
+	} else {
+		ref["sku"] = r.SKU
+	}
+	return ref
 }
 
 func truncateRunes(s string, n int) string {
