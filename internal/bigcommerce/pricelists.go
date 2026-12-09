@@ -159,6 +159,21 @@ func (c *Client) UpsertPriceListRecords(ctx context.Context, priceListID int, re
 	return nil
 }
 
+// UpsertPriceListRecordsBatch upserts records across several price lists in
+// one PUT /v3/pricelists/records. Not atomic: a 422 carries per-row errors
+// keyed "<index>.<field>" plus meta.saved_records (see ParsePartialBulkFailure),
+// and the valid rows are written. BigCommerce allows one such request per
+// store at a time.
+func (c *Client) UpsertPriceListRecordsBatch(ctx context.Context, records []PriceListRecordBatchUpsert) error {
+	if len(records) == 0 {
+		return fmt.Errorf("no price list records provided")
+	}
+	if _, err := c.Put(ctx, "pricelists/records", records); err != nil {
+		return fmt.Errorf("upsert price list records across lists: %w", err)
+	}
+	return nil
+}
+
 // DeletePriceListRecords removes records for one price list via
 // DELETE /v3/pricelists/{id}/records.
 func (c *Client) DeletePriceListRecords(ctx context.Context, priceListID int, params PriceListRecordDeleteParams) error {

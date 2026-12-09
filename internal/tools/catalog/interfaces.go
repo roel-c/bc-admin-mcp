@@ -117,6 +117,7 @@ type BigCommerceAPI interface {
 	DeletePriceList(ctx context.Context, priceListID int) error
 	ListPriceListRecords(ctx context.Context, priceListID int, params bigcommerce.PriceListRecordListParams) ([]bigcommerce.PriceListRecord, error)
 	UpsertPriceListRecords(ctx context.Context, priceListID int, records []bigcommerce.PriceListRecordUpsert) error
+	UpsertPriceListRecordsBatch(ctx context.Context, records []bigcommerce.PriceListRecordBatchUpsert) error
 	DeletePriceListRecords(ctx context.Context, priceListID int, params bigcommerce.PriceListRecordDeleteParams) error
 	ListPriceListAssignments(ctx context.Context, params bigcommerce.PriceListAssignmentListParams) ([]bigcommerce.PriceListAssignment, error)
 	CreatePriceListAssignments(ctx context.Context, assignments []bigcommerce.PriceListAssignmentCreate) error

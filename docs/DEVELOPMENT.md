@@ -125,6 +125,7 @@ These caps live in `internal/tools/catalog/` and are validated **before** any Bi
 | `catalog/pricelists/create` / `update` | create **R1**, update **R2** (layers/`active` change live prices for assigned groups); preview-then-confirm; update is fetch-merge-PUT; optional `layers` (≤ 5 fallback lists, `[]` clears); preview lists each layer and warns on inactive or nested layers (BigCommerce evaluates only one level) and, on update, when the list is itself a layer elsewhere — one list fetch | `pricelists_tools.go`, `pricelists_layers.go` |
 | `catalog/pricelists/delete` | **R3 destructive** — preview then `confirmed=true`; preview reports `used_as_layer_by` (deleting strips the layer silently) | `pricelists_tools.go` |
 | `catalog/pricelists/records/upsert` | **R2**; `records ≤ 1000` rows/call (one PUT; 1001 → 413); not atomic — row 422s return `partial_success`/`failed` with `failed[]` by index, capped at 25 entries | `pricelists_tools.go`, `pricelists_records.go` |
+| `catalog/pricelists/records/upsert_cross_list` | **R2**; `records ≤ 1000` rows/call across any number of lists (one `PUT /v3/pricelists/records`; 1001 → 413; one request per store at a time); each row needs `price_list_id`; preview summarizes each target list (one lookup) and warns on unknown lists and duplicate rows; failures as for `records/upsert`, with `price_list_id` per failed row | `pricelists_records_batch.go`, `pricelists_records.go` |
 | `catalog/pricelists/records/delete` | **R2**; requires selectors (`variant_ids`/`variant_id:in` or `skus`/`sku:in`), optional currency | `pricelists_tools.go`, `pricelists_records.go` |
 | `catalog/pricelists/resolve` | R0; `channel_id` + `variant_ids` (≤ 25) required; Pricing API price plus candidate-list attribution (`direct`/`layer`/`none`); store guest group is not applied | `pricelists_resolve.go` |
 | `catalog/pricelists/assignments/create_batch` | `assignments ≤ 25` rows/call | `pricelists_tools.go` |
@@ -349,7 +350,7 @@ Follow **`{action}_{resource}`** in snake_case (BC-API-Reference §9).
 
 **Write (R1):** `bulk_update_products` (max 10 items + chunking in implementation), `update_category`, …
 
-**High-risk (R2):** `catalog/pricelists/records/upsert` (**serial only**), `catalog/pricelists/assignments/create_batch`, `catalog/pricelists/assignments/upsert`, `catalog/pricelists/assignments/delete`, `inventory/locations/create`, `inventory/locations/update`, `inventory/locations/items/update` (batch ≤ 10), `inventory/items/update_batch` (batch ≤ 10), `inventory/adjustments/absolute` (batch ≤ 10), `inventory/adjustments/relative` (batch ≤ 10), …
+**High-risk (R2):** `catalog/pricelists/records/upsert` (**serial only**), `catalog/pricelists/records/upsert_cross_list` (**serial only**), `catalog/pricelists/assignments/create_batch`, `catalog/pricelists/assignments/upsert`, `catalog/pricelists/assignments/delete`, `inventory/locations/create`, `inventory/locations/update`, `inventory/locations/items/update` (batch ≤ 10), `inventory/items/update_batch` (batch ≤ 10), `inventory/adjustments/absolute` (batch ≤ 10), `inventory/adjustments/relative` (batch ≤ 10), …
 
 **Parameters:** mirror BC limits — e.g. `maxItems: 10` on bulk product arrays; optional `dry_run: bool` for proposals.
 

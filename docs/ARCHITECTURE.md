@@ -457,7 +457,8 @@ The auth middleware layer (`internal/middleware/`) is designed to be pluggable:
 | `internal/tools/catalog/channel_listings_tools.go` | ~370 | `catalog/channels/listings/list`, `create`, `update` (GET/POST/PUT listings) |
 | `internal/tools/catalog/pricelists_tools.go` | ~1,220 | `catalog/pricelists/*`, `catalog/pricelists/records/*`, `catalog/pricelists/assignments/*` handlers (preview→confirm for R1+) |
 | `internal/tools/catalog/pricelists_layers.go` | ~190 | Layer parsing/validation, layer descriptions and inactive/nested warnings, "used as a layer by" scan |
-| `internal/tools/catalog/pricelists_records.go` | ~100 | Records upsert partial-failure result (bounded `failed[]`) and selector alias lookup |
+| `internal/tools/catalog/pricelists_records.go` | ~120 | Records upsert partial-failure result (bounded `failed[]`, shared by per-list and cross-list upserts) and selector alias lookup |
+| `internal/tools/catalog/pricelists_records_batch.go` | ~200 | `catalog/pricelists/records/upsert_cross_list`: cross-list `PUT /v3/pricelists/records` with per-list preview |
 | `internal/tools/catalog/pricelists_resolve.go` | ~430 | `catalog/pricelists/resolve`: Pricing API call plus assignment/layer candidate attribution |
 | `internal/tools/catalog/metafield_shared.go` | ~370 | Shared catalog metafields: `MetafieldResourceOps`, list/upsert/delete MCP helpers, `metafieldUpsertExecute` (single execution path for confirmed tool + bulk upserts), `metafieldResolveIDByNamespaceKey`, product/variant/category/brand op factories |
 | `internal/tools/catalog/metafield_shared.go`/`metafield_permissions.go` | ~40 | Shared metafield permission-set defaults and validation |
@@ -529,7 +530,7 @@ catalog/                    — Product catalog: products, categories, brands, v
   catalog/channels/         — Management GET/PUT /v3/channels (storefront IDs, MSF awareness, name/status updates)
     catalog/channels/listings/ — Channel product listings: list, create (POST), update (PUT)
   catalog/pricelists/       — Price list CRUD, incl. cascading `layers` (fallback lists, max 5); `resolve` = Pricing API price + source attribution
-    catalog/pricelists/records/ — Price record list/upsert/delete for one price list
+    catalog/pricelists/records/ — Price record list/upsert/delete for one price list; upsert_cross_list for rows across lists
     catalog/pricelists/assignments/ — Assignment list/create_batch/upsert/delete
 customers/                  — Customer-domain operations: records, groups, attributes, settings, consent, segmentation
   customers/groups/         — V2 customer groups CRUD

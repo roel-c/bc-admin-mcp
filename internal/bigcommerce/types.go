@@ -978,6 +978,18 @@ type PriceListRecordUpsert struct {
 	BulkPricingTiers []PriceListBulkPricingTier `json:"bulk_pricing_tiers,omitempty"`
 }
 
+// PriceListRecordBatchUpsert is one row of the cross-list
+// PUT /v3/pricelists/records: a record plus the price list it belongs to.
+// The embedded fields are flattened into the same JSON object.
+type PriceListRecordBatchUpsert struct {
+	PriceListID int `json:"price_list_id"`
+	PriceListRecordUpsert
+}
+
+// MaxPriceListRecordBatchRows is the API limit for PUT /v3/pricelists/records
+// (verified 2026-12-09: 1000 accepted, 1001 returns 413).
+const MaxPriceListRecordBatchRows = 1000
+
 // PriceListRecordListParams encodes record filters for GET /pricelists/{id}/records.
 type PriceListRecordListParams struct {
 	VariantIDs []int
