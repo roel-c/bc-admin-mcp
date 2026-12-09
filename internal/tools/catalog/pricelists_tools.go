@@ -324,7 +324,7 @@ func (p *PriceLists) handleListPriceLists(ctx context.Context, request mcp.CallT
 	return toolJSON(map[string]any{
 		"total":       len(rows),
 		"price_lists": rows,
-		"filters": map[string]any{
+		"filters": shared.SetFilters(map[string]any{
 			"id":                params.ID,
 			"ids":               params.IDs,
 			"name":              params.Name,
@@ -339,7 +339,7 @@ func (p *PriceLists) handleListPriceLists(ctx context.Context, request mcp.CallT
 			"limit":             params.Limit,
 			"before":            params.Before,
 			"after":             params.After,
-		},
+		}),
 	})
 }
 
@@ -895,13 +895,13 @@ func (p *PriceLists) handleDeletePriceListAssignments(ctx context.Context, reque
 	if !middleware.IsConfirmed(request) {
 		return toolJSON(map[string]any{
 			"status": "pending_confirmation",
-			"filters": map[string]any{
+			"filters": shared.SetFilters(map[string]any{
 				"id":                params.ID,
 				"price_list_id":     params.PriceListID,
 				"customer_group_id": params.CustomerGroupID,
 				"channel_id":        params.ChannelID,
 				"channel_ids":       params.ChannelIDs,
-			},
+			}),
 			"message": "Will delete matching price list assignments. Pass confirmed=true to execute.",
 		})
 	}

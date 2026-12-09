@@ -573,13 +573,13 @@ func (t *Tools) handleListLocationItems(ctx context.Context, request mcp.CallToo
 		"location_id": locationID,
 		"total":       len(rows),
 		"items":       rows,
-		"filters": map[string]any{
+		"filters": shared.SetFilters(map[string]any{
 			"product_ids": params.ProductIDs,
 			"variant_ids": params.VariantIDs,
 			"skus":        params.SKUs,
 			"page":        params.Page,
 			"limit":       params.Limit,
-		},
+		}),
 	})
 }
 
@@ -640,14 +640,14 @@ func (t *Tools) handleListItems(ctx context.Context, request mcp.CallToolRequest
 	return shared.ToolJSON(map[string]any{
 		"total": len(rows),
 		"items": rows,
-		"filters": map[string]any{
+		"filters": shared.SetFilters(map[string]any{
 			"location_ids": params.LocationIDs,
 			"product_ids":  params.ProductIDs,
 			"variant_ids":  params.VariantIDs,
 			"skus":         params.SKUs,
 			"page":         params.Page,
 			"limit":        params.Limit,
-		},
+		}),
 	})
 }
 

@@ -296,7 +296,7 @@ func (s *Subresources) handleListMessages(ctx context.Context, request mcp.CallT
 		"order_id": orderID,
 		"total":    len(rows),
 		"messages": rows,
-		"filters": map[string]any{
+		"filters": shared.SetFilters(map[string]any{
 			"min_id":           params.MinID,
 			"max_id":           params.MaxID,
 			"customer_id":      params.CustomerID,
@@ -306,7 +306,7 @@ func (s *Subresources) handleListMessages(ctx context.Context, request mcp.CallT
 			"is_flagged":       params.IsFlagged,
 			"page":             params.Page,
 			"limit":            params.Limit,
-		},
+		}),
 	})
 }
 
