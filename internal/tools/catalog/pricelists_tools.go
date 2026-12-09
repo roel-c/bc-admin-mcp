@@ -174,12 +174,14 @@ func (p *PriceLists) RegisterTools(reg *discovery.Registry) {
 	})
 
 	reg.RegisterTool(&discovery.ToolDef{
-		Path:        "catalog/pricelists/records/delete",
-		Tier:        middleware.TierR2,
-		Summary:     "Delete records in one price list",
-		Description: "DELETE /v3/pricelists/{price_list_id}/records with selectors. High-risk pricing write; preview first then confirmed=true.",
+		Path:    "catalog/pricelists/records/delete",
+		Tier:    middleware.TierR2,
+		Summary: "Delete records in one price list",
+		Description: "DELETE /v3/pricelists/{price_list_id}/records with selectors. " +
+			"The API's own names variant_id:in and sku:in are accepted as aliases of variant_ids and skus. " +
+			"High-risk pricing write; preview first then confirmed=true.",
 		Tool: mcp.NewTool("catalog_pricelists_records_delete",
-			mcp.WithDescription("Delete selected price records from one list. Requires variant_ids or skus."),
+			mcp.WithDescription("Delete selected price records from one list. Requires variant_ids or skus (aliases: variant_id:in, sku:in; do not send both forms of the same selector)."),
 			mcp.WithNumber("price_list_id", mcp.Description("Price list ID."), mcp.Required()),
 			mcp.WithArray("variant_ids", mcp.Description("Delete selector variant_id:in."), mcp.WithNumberItems()),
 			mcp.WithArray("skus", mcp.Description("Delete selector sku:in."), mcp.WithStringItems()),
@@ -680,17 +682,25 @@ func (p *PriceLists) handleDeletePriceListRecords(ctx context.Context, request m
 		return toolError("%s", err.Error()), nil
 	}
 	var params bigcommerce.PriceListRecordDeleteParams
-	if params.VariantIDs, err = readOptionalPositiveIntArray(args, "variant_ids"); err != nil {
+	variantKey, err := selectorKey(args, "variant_ids", "variant_id:in")
+	if err != nil {
 		return toolError("%s", err.Error()), nil
 	}
-	if params.SKUs, err = readOptionalStringArray(args, "skus"); err != nil {
+	if params.VariantIDs, err = readOptionalPositiveIntArray(args, variantKey); err != nil {
+		return toolError("%s", err.Error()), nil
+	}
+	skuKey, err := selectorKey(args, "skus", "sku:in")
+	if err != nil {
+		return toolError("%s", err.Error()), nil
+	}
+	if params.SKUs, err = readOptionalStringArray(args, skuKey); err != nil {
 		return toolError("%s", err.Error()), nil
 	}
 	if params.Currency, _, err = readOptionalTrimmedString(args, "currency"); err != nil {
 		return toolError("%s", err.Error()), nil
 	}
 	if len(params.VariantIDs) == 0 && len(params.SKUs) == 0 {
-		return toolError("at least one of variant_ids or skus is required"), nil
+		return toolError("at least one of variant_ids (variant_id:in) or skus (sku:in) is required"), nil
 	}
 
 	if !middleware.IsConfirmed(request) {

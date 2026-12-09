@@ -158,7 +158,7 @@ func (s *PriceListsToolsSuite) TestDeleteRecordsRequiresSelector() {
 	s.NoError(err)
 	s.True(res.IsError)
 	text := res.Content[0].(mcp.TextContent).Text
-	s.Contains(text, "at least one of variant_ids or skus is required")
+	s.Contains(text, "at least one of variant_ids (variant_id:in) or skus (sku:in) is required")
 }
 
 func upsertRows(n int) []any {
@@ -171,6 +171,65 @@ func upsertRows(n int) []any {
 		})
 	}
 	return records
+}
+
+func (s *PriceListsToolsSuite) TestDeleteRecordsAcceptsAPIArgumentNames() {
+	s.mockBC.EXPECT().
+		DeletePriceListRecords(gomock.Any(), 10, gomock.Any()).
+		DoAndReturn(func(_ context.Context, _ int, p bigcommerce.PriceListRecordDeleteParams) error {
+			s.Equal([]int{5, 6}, p.VariantIDs)
+			s.Equal([]string{"A-1", "B-2"}, p.SKUs)
+			s.Equal("usd", p.Currency)
+			return nil
+		})
+
+	res, err := s.callTool("catalog/pricelists/records/delete", map[string]any{
+		"price_list_id": float64(10),
+		"variant_id:in": []any{float64(5), float64(6)},
+		"sku:in":        []any{"A-1", "B-2"},
+		"currency":      "usd",
+		"confirmed":     true,
+	})
+	s.NoError(err)
+	s.False(res.IsError)
+	s.Equal("completed", s.parseJSON(res)["status"])
+}
+
+func (s *PriceListsToolsSuite) TestDeleteRecordsAPIAliasPreviewShowsSelectors() {
+	res, err := s.callTool("catalog/pricelists/records/delete", map[string]any{
+		"price_list_id": float64(10),
+		"variant_id:in": []any{float64(5)},
+	})
+	s.NoError(err)
+	s.False(res.IsError)
+	data := s.parseJSON(res)
+	s.Equal("pending_confirmation", data["status"])
+	s.Equal([]any{float64(5)}, data["selectors"].(map[string]any)["variant_ids"])
+}
+
+func (s *PriceListsToolsSuite) TestDeleteRecordsRejectsBothFormsOfASelector() {
+	for name, args := range map[string]map[string]any{
+		"variants": {"variant_ids": []any{float64(1)}, "variant_id:in": []any{float64(2)}},
+		"skus":     {"skus": []any{"A"}, "sku:in": []any{"B"}},
+	} {
+		s.Run(name, func() {
+			args["price_list_id"] = float64(10)
+			res, err := s.callTool("catalog/pricelists/records/delete", args)
+			s.NoError(err)
+			s.True(res.IsError)
+			s.Contains(res.Content[0].(mcp.TextContent).Text, "not both")
+		})
+	}
+}
+
+func (s *PriceListsToolsSuite) TestDeleteRecordsAliasErrorsNameTheAliasUsed() {
+	res, err := s.callTool("catalog/pricelists/records/delete", map[string]any{
+		"price_list_id": float64(10),
+		"variant_id:in": []any{float64(-3)},
+	})
+	s.NoError(err)
+	s.True(res.IsError)
+	s.Contains(res.Content[0].(mcp.TextContent).Text, "variant_id:in[0]")
 }
 
 func (s *PriceListsToolsSuite) TestUpsertRecordsCap() {

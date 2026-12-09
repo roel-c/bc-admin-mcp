@@ -47,3 +47,23 @@ func rowRef(r bigcommerce.PriceListRecordUpsert) string {
 	}
 	return fmt.Sprintf("sku=%s", r.SKU)
 }
+
+// selectorKey picks which of a selector's two argument names the caller used:
+// the tool's own name or the BigCommerce API's (e.g. variant_ids vs
+// variant_id:in). The API names are accepted but deliberately not declared in
+// the tool schema: no tool in this repo declares colon-named properties, and
+// clients that expose tool schemas natively can reject ':' in property names.
+// They are documented in the tool description instead. Sending both forms of a
+// selector is rejected: on a delete, silently merging two lists would be a
+// surprise.
+func selectorKey(args map[string]any, name, apiName string) (string, error) {
+	hasName, hasAPI := args[name] != nil, args[apiName] != nil
+	switch {
+	case hasName && hasAPI:
+		return "", fmt.Errorf("provide either %s or %s, not both", name, apiName)
+	case hasAPI:
+		return apiName, nil
+	default:
+		return name, nil
+	}
+}

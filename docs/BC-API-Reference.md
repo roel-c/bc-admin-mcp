@@ -431,7 +431,7 @@ Scope required: `store_price_lists`
 **Implementation notes (`catalog/pricelists` subtree)** — MCP now ships:
 
 - `catalog/pricelists/*` (list/get/create/update/delete)
-- `catalog/pricelists/records/*` (list/upsert/delete)
+- `catalog/pricelists/records/*` (list/upsert/delete). `records/delete` takes `variant_ids` / `skus` / `currency`, and also accepts the API's own `variant_id:in` / `sku:in` as aliases (handled in code but not declared in the tool schema, since no tool here declares colon-named properties and some clients reject `:` in schema property names; documented in the tool description instead)
 - `catalog/pricelists/assignments/*` (list/create_batch/upsert/delete)
 
 **Cascading price lists (`layers`)** — verified against the live API (2026-12-09):
