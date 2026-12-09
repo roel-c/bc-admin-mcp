@@ -1,7 +1,7 @@
 //go:build ignore
 
 // WRITE probe: do nested layers (a layer that has its own layers) resolve?
-// Creates throwaway ZZ_NEST_* price lists, a throwaway customer group and one
+// Creates throwaway mcp-test-nest-* price lists, a throwaway customer group and one
 // assignment (so the Pricing API has a primary to resolve), then deletes
 // exactly what it created.
 //
@@ -100,7 +100,7 @@ func main() {
 	}
 	v1, v2, v3, v4 := rows[0].VariantID, rows[1].VariantID, rows[2].VariantID, rows[3].VariantID
 
-	P, A, B, C, D := mk("ZZ_NEST_P"), mk("ZZ_NEST_A"), mk("ZZ_NEST_B"), mk("ZZ_NEST_C"), mk("ZZ_NEST_D")
+	P, A, B, C, D := mk("mcp-test-nest-p"), mk("mcp-test-nest-a"), mk("mcp-test-nest-b"), mk("mcp-test-nest-c"), mk("mcp-test-nest-d")
 	// P -> [A, B]; A -> [C]; C -> [D]
 	must("C layers", setLayers(C, D))
 	must("A layers", setLayers(A, C))
@@ -111,7 +111,7 @@ func main() {
 	price(B, v4, 44.44) // v4 in B (direct, 2nd layer) ...
 	price(C, v4, 55.55) // ... and in C (nested under A, 1st layer): DFS would give 55.55
 
-	g, err := c.CreateCustomerGroup(ctx, bigcommerce.CustomerGroupCreate{Name: "ZZ_NEST_GROUP"})
+	g, err := c.CreateCustomerGroup(ctx, bigcommerce.CustomerGroupCreate{Name: "mcp-test-nest-group"})
 	must("group", err)
 	groupID = g.ID
 	must("assign", c.CreatePriceListAssignments(ctx, []bigcommerce.PriceListAssignmentCreate{{PriceListID: P, CustomerGroupID: groupID, ChannelID: channelID}}))
@@ -153,7 +153,7 @@ func main() {
 	}
 
 	// Cycle: X -> Y, then Y -> X.
-	X, Y := mk("ZZ_NEST_X"), mk("ZZ_NEST_Y")
+	X, Y := mk("mcp-test-nest-x"), mk("mcp-test-nest-y")
 	must("X->Y", setLayers(X, Y))
 	fmt.Println("\n=== cycle: Y -> X while X -> Y ===")
 	fmt.Println("result:", func() string {
@@ -163,7 +163,7 @@ func main() {
 		return "ACCEPTED"
 	}())
 	// 3-node cycle too
-	Z := mk("ZZ_NEST_Z")
+	Z := mk("mcp-test-nest-z")
 	must("reset Y", setLayers(Y, Z))
 	fmt.Println("3-cycle (Z -> X while X->Y->Z):", func() string {
 		if err := setLayers(Z, X); err != nil {

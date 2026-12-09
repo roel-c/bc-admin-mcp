@@ -1,7 +1,7 @@
 //go:build ignore
 
 // End-to-end check of the layers MCP tool handlers against the live store.
-// Creates throwaway ZZ_E2E_* lists through the real handlers, round-trips
+// Creates throwaway mcp-test-e2e-* lists through the real handlers, round-trips
 // layers (create, reorder, clear, omit, delete preview), then deletes exactly
 // the lists it created.
 //
@@ -131,19 +131,19 @@ func main() {
 		}
 	}()
 
-	a := mk("ZZ_E2E_A", nil)
-	b := mk("ZZ_E2E_B", nil)
-	cc := mk("ZZ_E2E_C", nil)
+	a := mk("mcp-test-e2e-a", nil)
+	b := mk("mcp-test-e2e-b", nil)
+	cc := mk("mcp-test-e2e-c", nil)
 	if a == 0 || b == 0 || cc == 0 {
 		return
 	}
 
 	// Preview must not write.
-	prev := call("catalog/pricelists/create", map[string]any{"name": "ZZ_E2E_PRIMARY", "layers": lr(b, cc)})
+	prev := call("catalog/pricelists/create", map[string]any{"name": "mcp-test-e2e-primary", "layers": lr(b, cc)})
 	check("create preview includes layers", prev["status"] == "pending_confirmation" && prev["layer_details"] != nil, prev["would_create"])
 	check("preview created nothing", len(created) == 3, created)
 
-	p := mk("ZZ_E2E_PRIMARY", map[string]any{"layers": lr(b, cc)})
+	p := mk("mcp-test-e2e-primary", map[string]any{"layers": lr(b, cc)})
 	if p == 0 {
 		return
 	}
@@ -167,7 +167,7 @@ func main() {
 	call("catalog/pricelists/update", map[string]any{"price_list_id": float64(p), "layers": lr(cc, b), "confirmed": true})
 	check("update layers-only [C,B]", equal(layersOfGet(p), ids(cc, b)), layersOfGet(p))
 
-	call("catalog/pricelists/update", map[string]any{"price_list_id": float64(p), "name": "ZZ_E2E_PRIMARY_RENAMED", "confirmed": true})
+	call("catalog/pricelists/update", map[string]any{"price_list_id": float64(p), "name": "mcp-test-e2e-primary-renamed", "confirmed": true})
 	check("rename with layers omitted keeps layers", equal(layersOfGet(p), ids(cc, b)), layersOfGet(p))
 
 	// Delete preview should flag P as a user of B.

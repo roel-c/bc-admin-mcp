@@ -1,7 +1,7 @@
 //go:build ignore
 
 // WRITE probe: real per-request limit of PUT /v3/pricelists/{id}/records and
-// the shape of a partial failure. Uses one throwaway ZZ_UPSERT_PROBE list and
+// the shape of a partial failure. Uses one throwaway mcp-test-upsert-probe list and
 // deletes it (and its records) at the end.
 //
 //	set -a && . ./.env && set +a
@@ -48,7 +48,7 @@ func main() {
 	c := bigcommerce.NewClient(cfg.BigCommerce, slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError})))
 	defer c.Close()
 
-	pl, err := c.CreatePriceList(ctx, bigcommerce.PriceListCreate{Name: "ZZ_UPSERT_PROBE"})
+	pl, err := c.CreatePriceList(ctx, bigcommerce.PriceListCreate{Name: "mcp-test-upsert-probe"})
 	if err != nil {
 		fmt.Println("create list:", show(err))
 		return

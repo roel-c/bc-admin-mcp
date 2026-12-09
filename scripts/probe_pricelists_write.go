@@ -1,7 +1,7 @@
 //go:build ignore
 
 // WRITE probes for price list layers. Creates throwaway lists named
-// ZZ_PROBE_*, exercises layers behaviour, then deletes exactly the IDs it
+// mcp-test-probe-*, exercises layers behaviour, then deletes exactly the IDs it
 // created (deferred, so cleanup runs even if a probe fails).
 //
 //	set -a && . ./.env && set +a
@@ -118,15 +118,15 @@ func main() {
 	fmt.Println("=== 1. create lists ===")
 	var L [7]int
 	for i := range L {
-		L[i] = create(fmt.Sprintf("ZZ_PROBE_L%d", i+1), map[string]any{"name": fmt.Sprintf("ZZ_PROBE_L%d", i+1), "active": true})
+		L[i] = create(fmt.Sprintf("mcp-test-probe-l%d", i+1), map[string]any{"name": fmt.Sprintf("mcp-test-probe-l%d", i+1), "active": true})
 		if L[i] == 0 {
 			return
 		}
 	}
-	inactive := create("inactive", map[string]any{"name": "ZZ_PROBE_INACTIVE", "active": false})
+	inactive := create("inactive", map[string]any{"name": "mcp-test-probe-inactive", "active": false})
 
 	fmt.Println("\n=== 2. layers on create round-trips? ===")
-	P := create("primary with layers [L1,L2]", map[string]any{"name": "ZZ_PROBE_PRIMARY", "active": true, "layers": layers(L[0], L[1])})
+	P := create("primary with layers [L1,L2]", map[string]any{"name": "mcp-test-probe-primary", "active": true, "layers": layers(L[0], L[1])})
 	if P == 0 {
 		return
 	}
@@ -134,7 +134,7 @@ func main() {
 
 	fmt.Println("\n=== 3. three-state update ===")
 	put("reorder [L2,L1]", P, map[string]any{"layers": layers(L[1], L[0])})
-	put("omit layers, rename only", P, map[string]any{"name": "ZZ_PROBE_PRIMARY_RENAMED"})
+	put("omit layers, rename only", P, map[string]any{"name": "mcp-test-probe-primary-renamed"})
 	put("clear []", P, map[string]any{"layers": []any{}})
 	put("null layers", P, map[string]any{"layers": nil})
 
@@ -153,7 +153,7 @@ func main() {
 
 	fmt.Println("\n=== 6. tax flag ===")
 	put("set layers [L1] for tax test", P, map[string]any{"layers": layers(L[0])})
-	T := create("prices_entered_with_tax=true", map[string]any{"name": "ZZ_PROBE_TAXINC", "active": true, "prices_entered_with_tax": true})
+	T := create("prices_entered_with_tax=true", map[string]any{"name": "mcp-test-probe-taxinc", "active": true, "prices_entered_with_tax": true})
 	if T != 0 {
 		fmt.Printf("     readback: %s\n", layersOf(T))
 		put("layer tax-inclusive list T under exclusive P", P, map[string]any{"layers": layers(T)})
