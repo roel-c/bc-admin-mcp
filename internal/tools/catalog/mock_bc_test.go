@@ -10,10 +10,11 @@
 package catalog_test
 
 import (
+	context "context"
+	reflect "reflect"
+
 	bigcommerce "github.com/roel-c/bc-admin-mcp/internal/bigcommerce"
 	gomock "go.uber.org/mock/gomock"
-	reflect "reflect"
-	context "context"
 )
 
 // MockBigCommerceAPI is a mock of BigCommerceAPI interface.
@@ -737,6 +738,21 @@ func (m *MockBigCommerceAPI) GetPriceList(ctx context.Context, priceListID int) 
 func (mr *MockBigCommerceAPIMockRecorder) GetPriceList(ctx, priceListID any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetPriceList", reflect.TypeOf((*MockBigCommerceAPI)(nil).GetPriceList), ctx, priceListID)
+}
+
+// GetPricingProducts mocks base method.
+func (m *MockBigCommerceAPI) GetPricingProducts(ctx context.Context, req bigcommerce.PricingProductsRequest) ([]bigcommerce.PricingProduct, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetPricingProducts", ctx, req)
+	ret0, _ := ret[0].([]bigcommerce.PricingProduct)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetPricingProducts indicates an expected call of GetPricingProducts.
+func (mr *MockBigCommerceAPIMockRecorder) GetPricingProducts(ctx, req any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetPricingProducts", reflect.TypeOf((*MockBigCommerceAPI)(nil).GetPricingProducts), ctx, req)
 }
 
 // GetProduct mocks base method.

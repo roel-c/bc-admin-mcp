@@ -65,7 +65,7 @@ Always honor response headers; **the MCP server does not raise plan-specific cei
 
 | Endpoint pattern | Concurrent calls | Batch inner size |
 |------------------|------------------|-------------------|
-| `/v3/pricelists/{id}/records` (upsert) | **1 — serial only** | Endpoint supports large batches; MCP tool currently caps at **100** rows/call for safety |
+| `/v3/pricelists/{id}/records` (upsert) | **1 — serial only** | Endpoint accepts up to **1000** rows/request (1001 → 413); MCP tool caps at **1000** rows/call. Not atomic — see 6.6 |
 | `/v3/catalog/products` batch PUT | Recommend **≤ 3** parallel batch requests | **10** products per request |
 | `/v3/catalog/variants` batch PUT | Recommend **≤ 3** parallel | **10** per request |
 | `/v3/inventory/items` and `/v3/inventory/adjustments` | Recommend **≤ 5** parallel | **10** rows per request |
@@ -122,10 +122,11 @@ These caps live in `internal/tools/catalog/` and are validated **before** any Bi
 | `catalog/localization/translations/list` | R0; page ≤ 50; catalog resource types only | `localization_translations.go` |
 | `catalog/localization/translations/update` / `delete` | **R1**; reject channel default locale; ≤ 20 entities/resources; preview → confirm | `localization_translations.go` |
 | `catalog/pricelists/list` / `catalog/pricelists/assignments/list` / `catalog/pricelists/records/list` | supports offset and cursor pagination; reject `page` + cursor combinations | `pricelists_tools.go` |
-| `catalog/pricelists/create` / `update` | preview-then-confirm; update is fetch-merge-PUT | `pricelists_tools.go` |
-| `catalog/pricelists/delete` | **R3 destructive** — preview then `confirmed=true` | `pricelists_tools.go` |
-| `catalog/pricelists/records/upsert` | `records ≤ 100` rows/call (serial write policy) | `pricelists_tools.go` |
-| `catalog/pricelists/records/delete` | **R2**; requires selectors (`variant_ids` or `skus`), optional currency | `pricelists_tools.go` |
+| `catalog/pricelists/create` / `update` | create **R1**, update **R2** (layers/`active` change live prices for assigned groups); preview-then-confirm; update is fetch-merge-PUT; optional `layers` (≤ 5 fallback lists, `[]` clears); preview lists each layer and warns on inactive or nested layers (BigCommerce evaluates only one level) and, on update, when the list is itself a layer elsewhere — one list fetch | `pricelists_tools.go`, `pricelists_layers.go` |
+| `catalog/pricelists/delete` | **R3 destructive** — preview then `confirmed=true`; preview reports `used_as_layer_by` (deleting strips the layer silently) | `pricelists_tools.go` |
+| `catalog/pricelists/records/upsert` | **R2**; `records ≤ 1000` rows/call (one PUT; 1001 → 413); not atomic — row 422s return `partial_success`/`failed` with `failed[]` by index, capped at 25 entries | `pricelists_tools.go`, `pricelists_records.go` |
+| `catalog/pricelists/records/delete` | **R2**; requires selectors (`variant_ids`/`variant_id:in` or `skus`/`sku:in`), optional currency | `pricelists_tools.go`, `pricelists_records.go` |
+| `catalog/pricelists/resolve` | R0; `channel_id` + `variant_ids` (≤ 25) required; Pricing API price plus candidate-list attribution (`direct`/`layer`/`none`); store guest group is not applied | `pricelists_resolve.go` |
 | `catalog/pricelists/assignments/create_batch` | `assignments ≤ 25` rows/call | `pricelists_tools.go` |
 | `catalog/pricelists/assignments/upsert` | **R2**; requires `price_list_id`, `customer_group_id`, `channel_id`; preview then confirm | `pricelists_tools.go` |
 | `catalog/pricelists/assignments/delete` | at least one selector required (`id`, `price_list_id`, `customer_group_id`, `channel_id`, or `channel_ids`) | `pricelists_tools.go` |

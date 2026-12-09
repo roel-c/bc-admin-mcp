@@ -258,6 +258,7 @@ func TestFullRegistrationCatalogPriceListSubtreeIsFullyRegistered(t *testing.T) 
 		"catalog/pricelists/create",
 		"catalog/pricelists/update",
 		"catalog/pricelists/delete",
+		"catalog/pricelists/resolve",
 		"catalog/pricelists/records/list",
 		"catalog/pricelists/records/upsert",
 		"catalog/pricelists/records/delete",
@@ -285,6 +286,7 @@ func TestFullRegistrationCatalogPriceListSubtreeIsFullyRegistered(t *testing.T) 
 	require.True(t, seen["catalog/pricelists/create"], "catalog/pricelists should expose create tool")
 	require.True(t, seen["catalog/pricelists/update"], "catalog/pricelists should expose update tool")
 	require.True(t, seen["catalog/pricelists/delete"], "catalog/pricelists should expose delete tool")
+	require.True(t, seen["catalog/pricelists/resolve"], "catalog/pricelists should expose resolve tool")
 }
 
 func TestFullRegistrationOrdersInitialSubtreeIsFullyRegistered(t *testing.T) {

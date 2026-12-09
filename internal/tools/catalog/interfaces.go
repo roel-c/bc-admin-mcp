@@ -122,6 +122,9 @@ type BigCommerceAPI interface {
 	UpsertPriceListAssignment(ctx context.Context, priceListID int, payload bigcommerce.PriceListAssignmentUpsert) (*bigcommerce.PriceListAssignment, error)
 	DeletePriceListAssignments(ctx context.Context, params bigcommerce.PriceListAssignmentDeleteParams) error
 
+	// Pricing API (storefront-resolved prices; read-only calculation)
+	GetPricingProducts(ctx context.Context, req bigcommerce.PricingProductsRequest) ([]bigcommerce.PricingProduct, error)
+
 	// Brands
 	SearchBrands(ctx context.Context, params map[string]string) ([]bigcommerce.Brand, error)
 	GetBrand(ctx context.Context, brandID int) (*bigcommerce.Brand, error)

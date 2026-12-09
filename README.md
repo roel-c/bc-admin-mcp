@@ -123,7 +123,7 @@ cd bc-admin-mcp
 
 ### Prerequisites
 
-- Go **1.26.10** or newer (see `go.mod`; older toolchains include known standard-library vulnerabilities)
+- Go **1.26.12** or newer (see `go.mod`; older toolchains include known standard-library vulnerabilities)
 - BigCommerce API credentials (Store Hash + Auth Token)
 
 ### Configuration
@@ -332,14 +332,15 @@ A human-browsable snapshot of every tool path, for skimming without a running se
 | `catalog/localization/translations/list` | R0 | GraphQL Admin — list catalog translations (`PRODUCTS`/`CATEGORIES`/`BRANDS`/options/custom fields); page ≤ 50; needs **Store Translations** scope |
 | `catalog/localization/translations/update` | R1 | GraphQL Admin — upsert translations on non-default locales (≤ 20 entities); preview → **`confirmed`** |
 | `catalog/localization/translations/delete` | R1 | GraphQL Admin — delete translation fields on non-default locales (≤ 20 resources); preview → **`confirmed`** |
-| `catalog/pricelists/list` | R0 | `GET /v3/pricelists` with optional id/name/date filters and offset/cursor pagination |
-| `catalog/pricelists/get` | R0 | `GET /v3/pricelists/{price_list_id}` |
-| `catalog/pricelists/create` | R1 | `POST /v3/pricelists` (`name`, optional `active`); preview → confirm |
-| `catalog/pricelists/update` | R1 | Fetch-merge-`PUT /v3/pricelists/{price_list_id}`; preview diff → confirm |
-| `catalog/pricelists/delete` | R3 | Destructive `DELETE /v3/pricelists/{price_list_id}`; preview → confirm |
+| `catalog/pricelists/list` | R0 | `GET /v3/pricelists` with optional id/name/date filters and offset/cursor pagination; each row includes `layers` |
+| `catalog/pricelists/get` | R0 | `GET /v3/pricelists/{price_list_id}` (includes `layers`) |
+| `catalog/pricelists/create` | R1 | `POST /v3/pricelists` (`name`, optional `active`, optional `layers` — cascading fallback lists, max 5); preview → confirm |
+| `catalog/pricelists/update` | R2 | Fetch-merge-`PUT /v3/pricelists/{price_list_id}` (`name`, `active`, `layers`: omit = unchanged, `[]` = clear, non-empty = replace set); preview diff → confirm |
+| `catalog/pricelists/delete` | R3 | Destructive `DELETE /v3/pricelists/{price_list_id}`; preview lists price lists that use it as a layer; confirm |
+| `catalog/pricelists/resolve` | R0 | Read-only: Pricing API (`POST /v3/pricing/products`) price for up to 25 variants in a channel/customer-group/currency context, attributed to the primary list, a fallback layer, or the catalog |
 | `catalog/pricelists/records/list` | R0 | `GET /v3/pricelists/{price_list_id}/records` with variant/product/SKU/currency filters and offset/cursor pagination |
-| `catalog/pricelists/records/upsert` | R2 | `PUT /v3/pricelists/{price_list_id}/records` (max **100** rows/tool call); preview → confirm; serial write policy |
-| `catalog/pricelists/records/delete` | R2 | Selector-based `DELETE /v3/pricelists/{price_list_id}/records` (requires `variant_ids` or `skus`); preview → confirm |
+| `catalog/pricelists/records/upsert` | R2 | `PUT /v3/pricelists/{price_list_id}/records` (max **1000** rows/tool call, the API limit); preview → confirm; serial write policy; not atomic — a failure reports rows saved and the failed row indices |
+| `catalog/pricelists/records/delete` | R2 | Selector-based `DELETE /v3/pricelists/{price_list_id}/records` (requires `variant_ids` or `skus`, optional `currency`; the API names `variant_id:in` / `sku:in` are accepted as aliases); preview → confirm |
 | `catalog/pricelists/assignments/list` | R0 | `GET /v3/pricelists/assignments` with id/price_list/customer_group/channel filters and offset/cursor pagination |
 | `catalog/pricelists/assignments/create_batch` | R2 | `POST /v3/pricelists/assignments` (max **25** rows/tool call); preview → confirm |
 | `catalog/pricelists/assignments/upsert` | R2 | `PUT /v3/pricelists/{price_list_id}/assignments` for one customer-group + channel tuple; preview → confirm |
