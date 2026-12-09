@@ -137,7 +137,7 @@ These caps live in `internal/tools/catalog/` and are validated **before** any Bi
 | `inventory/locations/metafields/list` | R0; requires `location_id`; optional `page`/`limit` | `internal/tools/inventory/tools.go` |
 | `inventory/locations/metafields/set` | **R1**; upsert by `namespace` + `key`; new metafields default `permission_set=app_only`; preview then confirm | `internal/tools/inventory/tools.go` |
 | `inventory/locations/metafields/delete` | **R1**; delete by `metafield_id` or `namespace` + `key`; preview then confirm | `internal/tools/inventory/tools.go` |
-| `inventory/locations/items/list` | R0; requires `location_id`; optional variant/product/sku filters; returns `qty_backordered` + `settings.backorder_limit` | `internal/tools/inventory/tools.go` |
+| `inventory/locations/items/list` | R0; requires `location_id`; optional variant/product/sku filters; returns `qty_backordered` + `settings.backorder_limit`; backorder messages deduplicated into `backorder_messages` (same for `inventory/items/list` / `get`) | `internal/tools/inventory/tools.go` |
 | `inventory/locations/items/update` | **R2**; requires `location_id` + `settings[]` (max **10**); `identity` = exactly one of `variant_id` / `product_id` / `sku`; set `backorder_limit` / safety_stock / etc.; preview then confirm | `internal/tools/inventory/tools.go` |
 | `inventory/items/update_batch` | **R2**; requires `update` object with either `items[]` or `data[]`; max **10** rows/call; preview then confirm; **not** for `backorder_limit` (use `locations/items/update`) | `internal/tools/inventory/tools.go` |
 | `inventory/adjustments/absolute` | **R2**; max **10** rows; identity = exactly one of `variant_id` / `product_id` / `sku`; optional `quantity` and/or `qty_backordered` (≥ 0); preview then confirm | `internal/tools/inventory/tools.go` |
@@ -375,7 +375,7 @@ Current MCP server components:
 2. Tier checks are implemented in **`internal/middleware/tiers.go`** (`TierEnforcer`).
 3. All R1+ tools require **`confirmed: true`** — enforced at registration time by the discovery registry.
 4. Log **operation, record count, correlation id** for audit (BC-API-Reference §4 `X-Correlation-Id` for chained calls).
-5. Keep responses bounded: every tool result lands in the model's context. List tools return **one page per call** with `limit`/`page` (or a cursor) and say whether there is more, rather than `GetAll` into a single response. When a response echoes its filters, pass them through **`shared.SetFilters`** so only the filters the caller set are shown.
+5. Keep responses bounded: every tool result lands in the model's context. List tools return **one page per call** with `limit`/`page` (or a cursor) and say whether there is more, rather than `GetAll` into a single response. When a response echoes its filters, pass them through **`shared.SetFilters`** so only the filters the caller set are shown. When BigCommerce repeats the same nested object in every row (e.g. inventory backorder messages), list it once by id instead.
 
 ---
 

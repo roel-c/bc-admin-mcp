@@ -384,10 +384,10 @@ A human-browsable snapshot of every tool path, for skimming without a running se
 | `inventory/locations/metafields/list` | R0 | `GET /v3/inventory/locations/{location_id}/metafields` with optional page/limit |
 | `inventory/locations/metafields/set` | R1 | Upsert by `namespace` + `key` via `POST/PUT /v3/inventory/locations/{location_id}/metafields`; preview → confirm |
 | `inventory/locations/metafields/delete` | R1 | Delete by `metafield_id` or `namespace` + `key`; preview → confirm |
-| `inventory/locations/items/list` | R0 | `GET /v3/inventory/locations/{location_id}/items` (includes `qty_backordered`, `settings.backorder_limit`) |
+| `inventory/locations/items/list` | R0 | `GET /v3/inventory/locations/{location_id}/items` (includes `qty_backordered`, `settings.backorder_limit`). Backorder messages are listed once in `backorder_messages`, and each location's `settings.backorder_message_id` refers to one. |
 | `inventory/locations/items/update` | R2 | `PUT /v3/inventory/locations/{location_id}/items` with `settings[]` (e.g. `backorder_limit`); max 10 rows; preview → confirm |
-| `inventory/items/list` | R0 | `GET /v3/inventory/items` with optional `location_ids`, `product_ids`, `variant_ids`, `skus`; requires a filter or `list_all=true`; returns backorder fields |
-| `inventory/items/get` | R0 | Inventory for one variant via list filter (includes per-location `qty_backordered` / `backorder_limit`) |
+| `inventory/items/list` | R0 | `GET /v3/inventory/items` with optional `location_ids`, `product_ids`, `variant_ids`, `skus`; requires a filter or `list_all=true`; returns backorder fields. Backorder messages are listed once in `backorder_messages`, and each location's `settings.backorder_message_id` refers to one. |
+| `inventory/items/get` | R0 | Inventory for one variant via list filter (includes per-location `qty_backordered` / `backorder_limit`). Backorder messages are listed once in `backorder_messages`, and each location's `settings.backorder_message_id` refers to one. |
 | `inventory/items/update_batch` | R2 | `PUT /v3/inventory/items` using caller-supplied `update` payload (`items[]` or `data[]`, max 10 rows); preview → confirm; use `locations/items/update` for `backorder_limit` |
 | `inventory/adjustments/absolute` | R2 | `PUT /v3/inventory/adjustments/absolute` for up to 10 rows; identity = `variant_id` \| `product_id` \| `sku`; optional `quantity` / `qty_backordered`; preview → confirm |
 | `inventory/adjustments/relative` | R2 | `POST /v3/inventory/adjustments/relative` for up to 10 rows; same identity rules; optional `quantity` / `qty_backordered` deltas; preview → confirm |

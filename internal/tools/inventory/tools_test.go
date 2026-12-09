@@ -3,6 +3,7 @@ package inventory_test
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/mark3labs/mcp-go/mcp"
@@ -414,6 +415,61 @@ func (s *InventoryToolsSuite) TestListItemsEchoesOnlySetFilters() {
 	s.False(res.IsError)
 	filters := s.parseJSON(res)["filters"].(map[string]any)
 	s.Equal(map[string]any{"skus": []any{"SKU-1"}}, filters)
+}
+
+// The backorder message is listed once, not repeated in every location's settings.
+func (s *InventoryToolsSuite) TestListItemsDedupesBackorderMessages() {
+	msg := `{"id":1,"name":"Sample Message","message":"Backorder to save your inventory!","is_default":true,"created_at":"2026-01-16T00:47:09Z","updated_at":"2026-09-10T05:38:21Z"}`
+	s.mock.listItemsFn = func(_ context.Context, _ bigcommerce.InventoryItemListParams) ([]json.RawMessage, error) {
+		return []json.RawMessage{json.RawMessage(`{"identity":{"variant_id":44},"locations":[` +
+			`{"location_id":1,"settings":{"backorder_message":` + msg + `}},` +
+			`{"location_id":5,"settings":{"backorder_message":` + msg + `}}]}`)}, nil
+	}
+
+	res, err := s.callTool("inventory/items/list", map[string]any{"skus": []any{"SKU-1"}})
+	s.NoError(err)
+	s.False(res.IsError)
+	text := res.Content[0].(mcp.TextContent).Text
+	s.NotContains(text, "created_at", "message timestamps are dropped")
+	s.Equal(1, strings.Count(text, "Backorder to save your inventory!"), "message text appears once")
+	data := s.parseJSON(res)
+	s.Equal(map[string]any{"1": map[string]any{
+		"name": "Sample Message", "message": "Backorder to save your inventory!", "is_default": true,
+	}}, data["backorder_messages"])
+	loc := data["items"].([]any)[0].(map[string]any)["locations"].([]any)[1].(map[string]any)
+	s.Equal(float64(1), loc["settings"].(map[string]any)["backorder_message_id"])
+}
+
+func (s *InventoryToolsSuite) TestLocationItemsAndGetItemDedupeBackorderMessages() {
+	msg := `{"id":2,"name":"M","message":"Later","is_default":false,"created_at":"x","updated_at":"y"}`
+	s.mock.listLocationItemsFn = func(_ context.Context, _ int, _ bigcommerce.InventoryLocationItemListParams) ([]json.RawMessage, error) {
+		return []json.RawMessage{json.RawMessage(`{"identity":{"variant_id":44},"settings":{"backorder_message":` + msg + `}}`)}, nil
+	}
+	s.mock.getItemFn = func(_ context.Context, _ int) (json.RawMessage, error) {
+		return json.RawMessage(`{"identity":{"variant_id":44},"locations":[{"location_id":1,"settings":{"backorder_message":` + msg + `}}]}`), nil
+	}
+
+	res, err := s.callTool("inventory/locations/items/list", map[string]any{"location_id": float64(1)})
+	s.NoError(err)
+	data := s.parseJSON(res)
+	s.Contains(data["backorder_messages"], "2")
+	s.Equal(float64(2), data["items"].([]any)[0].(map[string]any)["settings"].(map[string]any)["backorder_message_id"])
+
+	res, err = s.callTool("inventory/items/get", map[string]any{"variant_id": float64(44)})
+	s.NoError(err)
+	data = s.parseJSON(res)
+	s.Contains(data["backorder_messages"], "2")
+	s.NotContains(res.Content[0].(mcp.TextContent).Text, "created_at")
+}
+
+// No messages in the rows means no backorder_messages key at all.
+func (s *InventoryToolsSuite) TestListItemsOmitsEmptyBackorderMessages() {
+	s.mock.listItemsFn = func(_ context.Context, _ bigcommerce.InventoryItemListParams) ([]json.RawMessage, error) {
+		return []json.RawMessage{json.RawMessage(`{"identity":{"variant_id":44}}`)}, nil
+	}
+	res, err := s.callTool("inventory/items/list", map[string]any{"skus": []any{"SKU-1"}})
+	s.NoError(err)
+	s.NotContains(s.parseJSON(res), "backorder_messages")
 }
 
 func (s *InventoryToolsSuite) TestGetItem() {
