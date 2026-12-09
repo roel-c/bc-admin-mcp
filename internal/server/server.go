@@ -85,8 +85,8 @@ func registerCategories(reg *discovery.Registry, b2bEnabled bool) {
 	reg.RegisterCategory("catalog/localization/overrides/options", "MSF IE variant-option display name/value overlays per channel locale.")
 	reg.RegisterCategory("catalog/localization/overrides/custom_fields", "MSF IE product custom-field name/value/visibility overlays per channel locale.")
 	reg.RegisterCategory("catalog/localization/translations", "Translations Admin API: list/update/delete catalog field translations for non-default locales.")
-	reg.RegisterCategory("catalog/pricelists", "Price list management: list, get, create, update, and delete.")
-	reg.RegisterCategory("catalog/pricelists/records", "Price list records for variant/SKU pricing overrides: list, upsert, and delete.")
+	reg.RegisterCategory("catalog/pricelists", "Price list management: list, get, create, update (incl. fallback layers), delete, and resolve (shopper price + source list).")
+	reg.RegisterCategory("catalog/pricelists/records", "Price list records for variant/SKU pricing overrides: list, upsert, upsert_cross_list (several lists in one call), and delete.")
 	reg.RegisterCategory("catalog/pricelists/assignments", "Price list assignments for customer-group/channel targeting: list, create_batch, upsert, delete.")
 
 	reg.RegisterCategory("orders", "Order operations: management, fulfillment shipments, payments, and refunds.")
