@@ -335,7 +335,7 @@ A human-browsable snapshot of every tool path, for skimming without a running se
 | `catalog/pricelists/list` | R0 | `GET /v3/pricelists` with optional id/name/date filters and offset/cursor pagination; each row includes `layers` |
 | `catalog/pricelists/get` | R0 | `GET /v3/pricelists/{price_list_id}` (includes `layers`) |
 | `catalog/pricelists/create` | R1 | `POST /v3/pricelists` (`name`, optional `active`, optional `layers` — cascading fallback lists, max 5); preview → confirm |
-| `catalog/pricelists/update` | R1 | Fetch-merge-`PUT /v3/pricelists/{price_list_id}` (`name`, `active`, `layers`: omit = unchanged, `[]` = clear, non-empty = replace set); preview diff → confirm |
+| `catalog/pricelists/update` | R2 | Fetch-merge-`PUT /v3/pricelists/{price_list_id}` (`name`, `active`, `layers`: omit = unchanged, `[]` = clear, non-empty = replace set); preview diff → confirm |
 | `catalog/pricelists/delete` | R3 | Destructive `DELETE /v3/pricelists/{price_list_id}`; preview lists price lists that use it as a layer; confirm |
 | `catalog/pricelists/resolve` | R0 | Read-only: Pricing API (`POST /v3/pricing/products`) price for up to 25 variants in a channel/customer-group/currency context, attributed to the primary list, a fallback layer, or the catalog |
 | `catalog/pricelists/records/list` | R0 | `GET /v3/pricelists/{price_list_id}/records` with variant/product/SKU/currency filters and offset/cursor pagination |

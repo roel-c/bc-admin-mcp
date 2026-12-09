@@ -23,12 +23,15 @@ func (p *PriceLists) registerResolveTool(reg *discovery.Registry) {
 		Summary: "Show the price shoppers resolve for variants in a channel/group/currency, and which price list or layer supplied it",
 		Description: "Read-only. Calls the Pricing API (POST /v3/pricing/products) for the authoritative price, then walks the " +
 			"matching assignments, primary price list and its layers to attribute the price to a source, because the Pricing API " +
-			"does not say which list supplied it. Resolves at quantity 1 (bulk tiers are not applied).",
+			"does not say which list supplied it. Prices are calculated_price as entered, at quantity 1 (bulk tiers not applied). " +
+			"attribution: confirmed = the list's record price equals the Pricing API price; inferred = no record found, so catalog " +
+			"(or a customer group discount rule); mismatch = the walk disagrees with the Pricing API. Nested layers are not walked " +
+			"(BigCommerce ignores them). A guest shopper is resolved with no customer group; a store-configured guest group is not applied.",
 		Tool: mcp.NewTool("catalog_pricelists_resolve",
 			mcp.WithDescription("Resolve the shopper price for up to 25 variants and attribute it to the primary list, a fallback layer, or the catalog."),
 			mcp.WithArray("variant_ids", mcp.Description("Variant IDs to price (1-25)."), mcp.WithNumberItems(), mcp.Required()),
 			mcp.WithString("currency_code", mcp.Description("Transactional currency code, e.g. USD."), mcp.Required()),
-			mcp.WithNumber("channel_id", mcp.Description("Sales channel the shopper is on. Omit for the API default channel.")),
+			mcp.WithNumber("channel_id", mcp.Description("Sales channel the shopper is on (required: channel-scoped assignments depend on it)."), mcp.Required()),
 			mcp.WithNumber("customer_group_id", mcp.Description("Shopper's customer group. Omit for a guest / ungrouped shopper.")),
 		),
 		Handler: p.handleResolvePrices,
@@ -93,14 +96,15 @@ func recordPrice(r bigcommerce.PriceListRecord) (float64, bool) {
 
 func pricesMatch(a, b float64) bool { return math.Abs(a-b) < priceMatchTolerance }
 
-func pricingJSON(pp *bigcommerce.PricingPrice) any {
+// setPrice writes a Pricing API price as a scalar (as entered). The tax-split
+// pair is added only when it differs, which keeps the common tax-free row small.
+func setPrice(row map[string]any, key string, pp *bigcommerce.PricingPrice) {
 	if pp == nil {
-		return nil
+		return
 	}
-	return map[string]any{
-		"as_entered":    pp.AsEntered,
-		"tax_exclusive": pp.TaxExclusive,
-		"tax_inclusive": pp.TaxInclusive,
+	row[key] = pp.AsEntered
+	if pp.TaxExclusive != pp.TaxInclusive {
+		row[key+"_tax"] = map[string]any{"exclusive": pp.TaxExclusive, "inclusive": pp.TaxInclusive}
 	}
 }
 
@@ -126,9 +130,15 @@ func (p *PriceLists) handleResolvePrices(ctx context.Context, request mcp.CallTo
 		return toolError("currency_code is required (e.g. USD)"), nil
 	}
 	currency = strings.ToUpper(currency)
-	channelID, _, err := readOptionalPositiveInt(args, "channel_id")
+	channelID, hasChannel, err := readOptionalPositiveInt(args, "channel_id")
 	if err != nil {
 		return toolError("%s", err.Error()), nil
+	}
+	// Required: the Pricing API falls back to a default channel when it is
+	// omitted, but the assignment walk would then skip that channel's
+	// channel-scoped assignments and misattribute their prices.
+	if !hasChannel {
+		return toolError("channel_id is required (the shopper's sales channel)"), nil
 	}
 	groupID, _, err := readOptionalPositiveInt(args, "customer_group_id")
 	if err != nil {
@@ -228,16 +238,10 @@ func (p *PriceLists) handleResolvePrices(ctx context.Context, request mcp.CallTo
 			continue
 		}
 		actual := pr.CalculatedPrice.AsEntered
-		row["price"] = pricingJSON(pr.CalculatedPrice)
-		if pr.SalePrice != nil {
-			row["sale_price"] = pricingJSON(pr.SalePrice)
-		}
-		if pr.RetailPrice != nil {
-			row["retail_price"] = pricingJSON(pr.RetailPrice)
-		}
-		if pr.MinimumAdvertisedPrice != nil {
-			row["minimum_advertised_price"] = pricingJSON(pr.MinimumAdvertisedPrice)
-		}
+		setPrice(row, "price", pr.CalculatedPrice)
+		setPrice(row, "sale_price", pr.SalePrice)
+		setPrice(row, "retail_price", pr.RetailPrice)
+		setPrice(row, "minimum_advertised_price", pr.MinimumAdvertisedPrice)
 
 		sims := make([]resolveSource, 0, len(candidates))
 		for _, c := range candidates {
@@ -303,14 +307,9 @@ func (p *PriceLists) handleResolvePrices(ctx context.Context, request mcp.CallTo
 	ctxOut := map[string]any{"currency_code": currency, "channel_id": channelID, "customer_group_id": groupID}
 	return toolJSON(map[string]any{
 		"context":    ctxOut,
-		"quantity":   1,
 		"candidates": candOut,
 		"variants":   rows,
 		"warnings":   warnings,
-		"notes": []string{
-			"Prices are the Pricing API's calculated_price as entered; resolved at quantity 1 (bulk pricing tiers are not applied).",
-			"Attribution: 'confirmed' = the attributed list's record price equals the Pricing API price; 'inferred' = no price list record found, so the price is attributed to the catalog; 'mismatch' = the walk disagrees with the Pricing API.",
-		},
 	})
 }
 

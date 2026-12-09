@@ -3,6 +3,8 @@ package catalog_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/mark3labs/mcp-go/mcp"
@@ -256,7 +258,7 @@ func (s *PriceListsToolsSuite) TestUpsertRecordsAcceptsUpToAPILimit() {
 }
 
 func (s *PriceListsToolsSuite) TestUpsertRecordsReportsPartialFailure() {
-	body := `{"status":422,"title":"Bulk operation has failed","errors":{"1.variant_id":"The variant with id ` + "`99`" + ` does not exist."},"meta":{"saved_records":1}}`
+	body := `{"status":422,"title":"Bulk operation has failed","errors":{"1.variant_id":"The variant with id ` + "`99`" + ` does not exist."},"meta":{"saved_records":2}}`
 	s.mockBC.EXPECT().
 		UpsertPriceListRecords(gomock.Any(), 9, gomock.Any()).
 		Return(&bigcommerce.APIError{StatusCode: 422, Body: []byte(body)})
@@ -271,13 +273,47 @@ func (s *PriceListsToolsSuite) TestUpsertRecordsReportsPartialFailure() {
 		"confirmed": true,
 	})
 	s.NoError(err)
-	s.True(res.IsError)
-	text := res.Content[0].(mcp.TextContent).Text
-	s.Contains(text, "does not roll back")
-	s.Contains(text, "1 of 3 rows were saved")
-	s.Contains(text, "records[1] (variant_id=99, currency=usd)")
-	s.Contains(text, "does not exist")
-	s.Contains(text, "resend only the failed rows")
+	s.False(res.IsError, "partial results follow the repo's partial_success convention, not a tool error")
+	data := s.parseJSON(res)
+	s.Equal("partial_success", data["status"])
+	s.Equal(float64(2), data["saved_count"])
+	s.Equal(float64(1), data["failed_count"])
+	s.Equal(float64(3), data["record_count"])
+	failed := data["failed"].([]any)
+	s.Require().Len(failed, 1)
+	row := failed[0].(map[string]any)
+	s.Equal(float64(1), row["index"])
+	s.Equal(float64(99), row["variant_id"])
+	s.Equal("usd", row["currency"])
+	s.Equal("variant_id", row["field"])
+	s.Contains(row["error"], "does not exist")
+	s.Contains(data["message"], "does not roll back")
+}
+
+func (s *PriceListsToolsSuite) TestUpsertRecordsFailureBoundsEchoedErrors() {
+	errs := map[string]string{}
+	for i := 0; i < 40; i++ {
+		errs[fmt.Sprintf("%d.price", i)] = strings.Repeat("x", 500)
+	}
+	raw, _ := json.Marshal(map[string]any{"errors": errs, "meta": map[string]any{"saved_records": 0}})
+	s.mockBC.EXPECT().
+		UpsertPriceListRecords(gomock.Any(), 9, gomock.Any()).
+		Return(&bigcommerce.APIError{StatusCode: 422, Body: raw})
+
+	res, err := s.callTool("catalog/pricelists/records/upsert", map[string]any{
+		"price_list_id": float64(9),
+		"records":       upsertRows(40),
+		"confirmed":     true,
+	})
+	s.NoError(err)
+	data := s.parseJSON(res)
+	s.Equal("failed", data["status"])
+	s.Equal(float64(0), data["saved_count"])
+	s.Equal(float64(40), data["failed_count"])
+	s.Len(data["failed"], 25)
+	s.Equal(float64(15), data["failed_truncated"])
+	msg := data["failed"].([]any)[0].(map[string]any)["error"].(string)
+	s.LessOrEqual(len([]rune(msg)), 201)
 }
 
 func (s *PriceListsToolsSuite) TestUpsertRecordsPlainErrorStaysPlain() {
@@ -367,18 +403,17 @@ func (s *PriceListsToolsSuite) layerLists(ids ...int) []bigcommerce.PriceList {
 	return out
 }
 
-// expectLookupAndScan serves both ListPriceLists calls an update preview makes:
-// the layer lookup (IDs set) and the "is this list a layer elsewhere" scan (no IDs).
-func (s *PriceListsToolsSuite) expectLookupAndScan(lookup, all []bigcommerce.PriceList) {
+// expectAllLists serves the single ListPriceLists call a layered update
+// preview makes: every list, used both to describe the layers and to check
+// whether the list being edited is itself a layer elsewhere.
+func (s *PriceListsToolsSuite) expectAllLists(all []bigcommerce.PriceList) {
 	s.mockBC.EXPECT().
 		ListPriceLists(gomock.Any(), gomock.Any()).
 		DoAndReturn(func(_ context.Context, p bigcommerce.PriceListListParams) ([]bigcommerce.PriceList, error) {
-			if len(p.IDs) > 0 {
-				return lookup, nil
-			}
+			s.Empty(p.IDs, "a layered preview fetches every list once")
 			return all, nil
 		}).
-		Times(2)
+		Times(1)
 }
 
 func layerObjs(ids ...int) []any {
@@ -471,7 +506,7 @@ func (s *PriceListsToolsSuite) TestUpdateLayersOnlyPreviewShowsReorderDiff() {
 		ID: 24, Name: "Primary", Active: true,
 		Layers: []bigcommerce.PriceListLayer{{PriceListID: 11}, {PriceListID: 12}},
 	}, nil)
-	s.expectLookupAndScan(s.layerLists(11, 12), s.layerLists(11, 12))
+	s.expectAllLists(s.layerLists(11, 12))
 
 	res, err := s.callTool("catalog/pricelists/update", map[string]any{
 		"price_list_id": float64(24),
@@ -495,7 +530,7 @@ func (s *PriceListsToolsSuite) TestUpdateReplacingWithSubsetWarnsAboutRemovedLay
 		ID: 24, Name: "Primary", Active: true,
 		Layers: []bigcommerce.PriceListLayer{{PriceListID: 11}, {PriceListID: 12}, {PriceListID: 13}},
 	}, nil)
-	s.expectLookupAndScan(s.layerLists(12), s.layerLists(12))
+	s.expectAllLists(s.layerLists(12))
 
 	res, err := s.callTool("catalog/pricelists/update", map[string]any{
 		"price_list_id": float64(24),
@@ -653,7 +688,7 @@ func (s *PriceListsToolsSuite) TestUpdateWarnsWhenLayerHasItsOwnLayers() {
 	s.mockBC.EXPECT().GetPriceList(gomock.Any(), 24).Return(&bigcommerce.PriceList{ID: 24, Name: "Primary", Active: true}, nil)
 	inner := s.layerLists(11)
 	inner[0].Layers = layersOf(99)
-	s.expectLookupAndScan(inner, inner)
+	s.expectAllLists(inner)
 
 	res, err := s.callTool("catalog/pricelists/update", map[string]any{
 		"price_list_id": float64(24),
@@ -671,7 +706,7 @@ func (s *PriceListsToolsSuite) TestUpdateWarnsWhenListIsItselfUsedAsLayer() {
 		{ID: 15, Name: "Primary", Active: true, Layers: layersOf(11)},
 		{ID: 12, Name: "Lib 2", Active: true},
 	}
-	s.expectLookupAndScan(s.layerLists(12), all)
+	s.expectAllLists(all)
 
 	res, err := s.callTool("catalog/pricelists/update", map[string]any{
 		"price_list_id": float64(11),

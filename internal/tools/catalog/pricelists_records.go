@@ -2,50 +2,78 @@ package catalog
 
 import (
 	"fmt"
-	"strings"
 
 	"github.com/roel-c/bc-admin-mcp/internal/bigcommerce"
 )
 
-const maxReportedRowErrors = 10
+const (
+	// Bound what a failed bulk upsert echoes back: up to 1000 rows can fail,
+	// and BigCommerce's per-row messages are third-party text.
+	maxReportedRowErrors   = 25
+	maxRowErrorMessageRune = 200
+)
 
-// describeRecordUpsertFailure turns a partial bulk failure into a message that
-// says what was and was not written. BigCommerce does not roll bulk upserts
-// back, so a retry must resend only the failed rows.
-func describeRecordUpsertFailure(sent int, records []bigcommerce.PriceListRecordUpsert, f *bigcommerce.PartialBulkFailure) string {
-	var b strings.Builder
-	b.WriteString("upsert price list records failed partway; BigCommerce does not roll back bulk upserts.")
-	if f.SavedRecords >= 0 {
-		fmt.Fprintf(&b, " %d of %d rows were saved.", f.SavedRecords, sent)
-	}
-	if len(f.RowErrors) == 0 {
-		return b.String()
-	}
-	b.WriteString(" Failed rows:")
-	for i, e := range f.RowErrors {
-		if i == maxReportedRowErrors {
-			fmt.Fprintf(&b, " ... and %d more.", len(f.RowErrors)-maxReportedRowErrors)
-			break
+// recordUpsertFailureResult shapes a failed bulk upsert like the repo's other
+// bulk handlers (status partial_success / failed, counts, failed[] by index).
+// BigCommerce does not roll bulk upserts back, so rows outside failed[] were
+// written and a retry must resend only the failed rows.
+func recordUpsertFailureResult(priceListID int, records []bigcommerce.PriceListRecordUpsert, f *bigcommerce.PartialBulkFailure) map[string]any {
+	failedIdx := map[int]bool{}
+	failed := make([]map[string]any, 0, min(len(f.RowErrors), maxReportedRowErrors))
+	for _, e := range f.RowErrors {
+		if e.Index >= 0 {
+			failedIdx[e.Index] = true
 		}
-		switch {
-		case e.Index >= 0 && e.Index < len(records):
-			r := records[e.Index]
-			fmt.Fprintf(&b, " records[%d] (%s, currency=%s): %s: %s;", e.Index, rowRef(r), r.Currency, e.Field, e.Message)
-		case e.Index >= 0:
-			fmt.Fprintf(&b, " records[%d]: %s: %s;", e.Index, e.Field, e.Message)
-		default:
-			fmt.Fprintf(&b, " %s: %s;", e.Field, e.Message)
+		if len(failed) == maxReportedRowErrors {
+			continue
 		}
+		row := map[string]any{"field": e.Field, "error": truncateRunes(e.Message, maxRowErrorMessageRune)}
+		if e.Index >= 0 {
+			row["index"] = e.Index
+			if e.Index < len(records) {
+				r := records[e.Index]
+				if r.VariantID != 0 {
+					row["variant_id"] = r.VariantID
+				} else {
+					row["sku"] = r.SKU
+				}
+				row["currency"] = r.Currency
+			}
+		}
+		failed = append(failed, row)
 	}
-	b.WriteString(" Fix these and resend only the failed rows.")
-	return b.String()
+
+	out := map[string]any{
+		"price_list_id": priceListID,
+		"record_count":  len(records),
+		"failed_count":  len(failedIdx),
+		"failed":        failed,
+		"message":       "BigCommerce does not roll back bulk upserts: rows not listed in failed were written. Fix the failed rows and resend only those.",
+	}
+	if n := len(f.RowErrors) - len(failed); n > 0 {
+		out["failed_truncated"] = n
+	}
+	switch {
+	case f.SavedRecords > 0:
+		out["status"] = "partial_success"
+		out["saved_count"] = f.SavedRecords
+	case f.SavedRecords == 0:
+		out["status"] = "failed"
+		out["saved_count"] = 0
+	default:
+		out["status"] = "failed"
+		out["saved_count"] = nil
+		out["message"] = "BigCommerce did not report how many rows were saved, and it does not roll back bulk upserts: re-read the list's records before resending."
+	}
+	return out
 }
 
-func rowRef(r bigcommerce.PriceListRecordUpsert) string {
-	if r.VariantID != 0 {
-		return fmt.Sprintf("variant_id=%d", r.VariantID)
+func truncateRunes(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
 	}
-	return fmt.Sprintf("sku=%s", r.SKU)
+	return string(r[:n]) + "…"
 }
 
 // selectorKey picks which of a selector's two argument names the caller used:

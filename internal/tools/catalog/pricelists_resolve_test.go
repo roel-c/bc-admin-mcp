@@ -119,6 +119,9 @@ func (s *PriceListsToolsSuite) TestResolveAttributesPrimaryLayersAndCatalog() {
 	})
 
 	v1 := variantRow(data, 1)
+	s.Equal(float64(189), v1["price"], "price is a scalar as-entered value")
+	s.NotContains(v1, "price_tax", "tax split is omitted when exclusive == inclusive")
+	s.NotContains(data, "notes", "static explanations live in the tool description, not every response")
 	s.Equal("primary", v1["source"].(map[string]any)["type"])
 	s.Equal("confirmed", v1["attribution"])
 
@@ -184,7 +187,7 @@ func (s *PriceListsToolsSuite) TestResolveFlagsMismatch() {
 	)
 	s.expectRecords(15, rec(1, 9.99))
 
-	data := s.resolve(map[string]any{"variant_ids": []any{float64(1)}, "currency_code": "USD", "customer_group_id": float64(38)})
+	data := s.resolve(map[string]any{"variant_ids": []any{float64(1)}, "currency_code": "USD", "channel_id": float64(100), "customer_group_id": float64(38)})
 	v := variantRow(data, 1)
 	s.Equal("mismatch", v["attribution"])
 	s.Contains(v["note"], "9.99")
@@ -200,7 +203,7 @@ func (s *PriceListsToolsSuite) TestResolveNoMatchingAssignmentIsCatalog() {
 	)
 
 	// Guest shopper: no customer_group_id, so the group-38 assignment does not match.
-	data := s.resolve(map[string]any{"variant_ids": []any{float64(1)}, "currency_code": "USD"})
+	data := s.resolve(map[string]any{"variant_ids": []any{float64(1)}, "currency_code": "USD", "channel_id": float64(100)})
 	v := variantRow(data, 1)
 	s.Equal("catalog", v["source"].(map[string]any)["type"])
 	s.Equal("inferred", v["attribution"])
@@ -218,7 +221,7 @@ func (s *PriceListsToolsSuite) TestResolveInactivePrimaryEvaluatesNoLayers() {
 		},
 	) // no ListPriceListRecords expected: nothing is evaluated
 
-	data := s.resolve(map[string]any{"variant_ids": []any{float64(1)}, "currency_code": "USD", "customer_group_id": float64(38)})
+	data := s.resolve(map[string]any{"variant_ids": []any{float64(1)}, "currency_code": "USD", "channel_id": float64(100), "customer_group_id": float64(38)})
 	s.Equal("catalog", variantRow(data, 1)["source"].(map[string]any)["type"])
 	s.Contains(data["warnings"].([]any)[0], "inactive")
 }
@@ -247,7 +250,7 @@ func (s *PriceListsToolsSuite) TestResolveValidation() {
 func (s *PriceListsToolsSuite) TestResolveUnknownVariantErrors() {
 	s.expectVariants(1)
 	res, err := s.callTool("catalog/pricelists/resolve", map[string]any{
-		"variant_ids": []any{float64(1), float64(2)}, "currency_code": "USD",
+		"variant_ids": []any{float64(1), float64(2)}, "currency_code": "USD", "channel_id": float64(100),
 	})
 	s.NoError(err)
 	s.True(res.IsError)
@@ -276,7 +279,7 @@ func (s *PriceListsToolsSuite) TestResolveIgnoresNestedLayersAndWarns() {
 	s.expectRecords(15)
 	s.expectRecords(13) // list 12 is a nested layer: never queried
 
-	data := s.resolve(map[string]any{"variant_ids": []any{float64(1)}, "currency_code": "USD", "customer_group_id": float64(38)})
+	data := s.resolve(map[string]any{"variant_ids": []any{float64(1)}, "currency_code": "USD", "channel_id": float64(100), "customer_group_id": float64(38)})
 	v := variantRow(data, 1)
 	s.Equal("catalog", v["source"].(map[string]any)["type"])
 	s.Contains(data["warnings"].([]any)[0], "ignores (nested layers are not evaluated)")

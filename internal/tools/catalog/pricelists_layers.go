@@ -83,10 +83,18 @@ func (p *PriceLists) describeLayers(ctx context.Context, layers []bigcommerce.Pr
 	if len(layers) == 0 {
 		return []map[string]any{}, nil, nil
 	}
-	ids := layerIDs(layers)
-	rows, lookupErr := p.bc.ListPriceLists(ctx, bigcommerce.PriceListListParams{IDs: ids})
+	rows, lookupErr := p.bc.ListPriceLists(ctx, bigcommerce.PriceListListParams{IDs: layerIDs(layers)})
 	if lookupErr != nil {
 		return nil, []string{fmt.Sprintf("could not verify layer price lists: %v", lookupErr)}, nil
+	}
+	return describeLayersFrom(rows, layers)
+}
+
+// describeLayersFrom is describeLayers over lists already fetched (any superset
+// of the layers), so a caller that also needs every list makes one request.
+func describeLayersFrom(rows []bigcommerce.PriceList, layers []bigcommerce.PriceListLayer) (details []map[string]any, warnings []string, err error) {
+	if len(layers) == 0 {
+		return []map[string]any{}, nil, nil
 	}
 	byID := make(map[int]bigcommerce.PriceList, len(rows))
 	for _, r := range rows {
@@ -162,6 +170,11 @@ func (p *PriceLists) priceListsUsingAsLayer(ctx context.Context, id int) ([]bigc
 	if err != nil {
 		return nil, err
 	}
+	return layerUsers(all, id), nil
+}
+
+// layerUsers returns the lists in all, other than id itself, that use id as a layer.
+func layerUsers(all []bigcommerce.PriceList, id int) []bigcommerce.PriceList {
 	var users []bigcommerce.PriceList
 	for _, pl := range all {
 		if pl.ID == id {
@@ -174,5 +187,5 @@ func (p *PriceLists) priceListsUsingAsLayer(ctx context.Context, id int) ([]bigc
 			}
 		}
 	}
-	return users, nil
+	return users
 }

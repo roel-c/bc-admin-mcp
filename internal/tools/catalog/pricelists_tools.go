@@ -97,7 +97,7 @@ func (p *PriceLists) RegisterTools(reg *discovery.Registry) {
 
 	reg.RegisterTool(&discovery.ToolDef{
 		Path:    "catalog/pricelists/update",
-		Tier:    middleware.TierR1,
+		Tier:    middleware.TierR2, // layers and active reprice the storefront for every assigned group
 		Summary: "Update a price list",
 		Description: "PUT /v3/pricelists/{price_list_id}. Fetches current state for preview; pass confirmed=true to apply. " +
 			"layers: omit = unchanged, [] = remove all, non-empty = replace the whole set.",
@@ -466,8 +466,18 @@ func (p *PriceLists) handleUpdatePriceList(ctx context.Context, request mcp.Call
 	var layerDetails []map[string]any
 	var warnings []string
 	var layersChange map[string]any
+	var allLists []bigcommerce.PriceList // fetched once for a layered preview: layer lookup + "is this a layer elsewhere"
 	if hasLayers {
-		layerDetails, warnings, err = p.describeLayers(ctx, layers)
+		if len(layers) > 0 && !middleware.IsConfirmed(request) {
+			if all, listErr := p.bc.ListPriceLists(ctx, bigcommerce.PriceListListParams{}); listErr == nil {
+				allLists = all
+				layerDetails, warnings, err = describeLayersFrom(all, layers)
+			} else {
+				warnings = []string{fmt.Sprintf("could not verify layer price lists: %v", listErr)}
+			}
+		} else {
+			layerDetails, warnings, err = p.describeLayers(ctx, layers)
+		}
 		if err != nil {
 			return toolError("%s", err.Error()), nil
 		}
@@ -497,8 +507,8 @@ func (p *PriceLists) handleUpdatePriceList(ctx context.Context, request mcp.Call
 	}
 
 	if !middleware.IsConfirmed(request) {
-		if hasLayers && len(layers) > 0 {
-			if users, scanErr := p.priceListsUsingAsLayer(ctx, priceListID); scanErr == nil && len(users) > 0 {
+		if allLists != nil {
+			if users := layerUsers(allLists, priceListID); len(users) > 0 {
 				ids := make([]int, 0, len(users))
 				for _, u := range users {
 					ids = append(ids, u.ID)
@@ -663,7 +673,7 @@ func (p *PriceLists) handleUpsertPriceListRecords(ctx context.Context, request m
 
 	if err := p.bc.UpsertPriceListRecords(ctx, priceListID, records); err != nil {
 		if failure, ok := bigcommerce.ParsePartialBulkFailure(err); ok {
-			return toolError("%s", describeRecordUpsertFailure(len(records), records, failure)), nil
+			return toolJSON(recordUpsertFailureResult(priceListID, records, failure))
 		}
 		return toolError("upsert price list records: %v", err), nil
 	}
