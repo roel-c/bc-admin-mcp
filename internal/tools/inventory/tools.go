@@ -140,7 +140,8 @@ func (t *Tools) RegisterTools(reg *discovery.Registry) {
 		Tier:    middleware.TierR0,
 		Summary: "List inventory items at one location (V3)",
 		Description: "GET /v3/inventory/locations/{location_id}/items. " +
-			"Returns per-item qty_backordered, available_to_sell, and settings.backorder_limit for that location.",
+			"Returns per-item qty_backordered, available_to_sell, and settings.backorder_limit for that location; " +
+			"settings.backorder_message_id points into the top-level backorder_messages map, which lists each message once.",
 		Tool: mcp.NewTool("inventory_locations_items_list",
 			mcp.WithDescription("List inventory + backorder fields for items at one location."),
 			mcp.WithNumber("location_id", mcp.Description("Inventory location id."), mcp.Required()),
@@ -179,7 +180,8 @@ func (t *Tools) RegisterTools(reg *discovery.Registry) {
 		Tier:    middleware.TierR0,
 		Summary: "List inventory items with optional filters (V3)",
 		Description: "GET /v3/inventory/items with optional filters. " +
-			"Each location row includes qty_backordered, available_to_sell, and settings.backorder_limit. " +
+			"Each location row includes qty_backordered, available_to_sell, and settings.backorder_limit; " +
+			"settings.backorder_message_id points into the top-level backorder_messages map, which lists each message once. " +
 			"Provide at least one filter or set list_all=true.",
 		Tool: mcp.NewTool("inventory_items_list",
 			mcp.WithDescription("List inventory items by variant/product/location/SKU filters (includes backorder fields)."),
@@ -199,7 +201,8 @@ func (t *Tools) RegisterTools(reg *discovery.Registry) {
 		Tier:    middleware.TierR0,
 		Summary: "Get one variant inventory record (V3)",
 		Description: "GET /v3/inventory/items filtered by variant_id (no single-item path). " +
-			"Response locations[] include qty_backordered, available_to_sell, and settings.backorder_limit. " +
+			"Response locations[] include qty_backordered, available_to_sell, and settings.backorder_limit; " +
+			"settings.backorder_message_id points into the top-level backorder_messages map, which lists each message once. " +
 			"Not the same as catalog availability=preorder.",
 		Tool: mcp.NewTool("inventory_items_get",
 			mcp.WithDescription("Fetch one inventory record by variant id (includes per-location backorder fields)."),
@@ -569,10 +572,11 @@ func (t *Tools) handleListLocationItems(ctx context.Context, request mcp.CallToo
 	if err != nil {
 		return shared.ToolError("failed to list inventory location items: %v", err), nil
 	}
-	return shared.ToolJSON(map[string]any{
+	items, messages := dedupeBackorderMessages(rows)
+	return shared.ToolJSON(withBackorderMessages(map[string]any{
 		"location_id": locationID,
 		"total":       len(rows),
-		"items":       rows,
+		"items":       items,
 		"filters": shared.SetFilters(map[string]any{
 			"product_ids": params.ProductIDs,
 			"variant_ids": params.VariantIDs,
@@ -580,7 +584,7 @@ func (t *Tools) handleListLocationItems(ctx context.Context, request mcp.CallToo
 			"page":        params.Page,
 			"limit":       params.Limit,
 		}),
-	})
+	}, messages))
 }
 
 func (t *Tools) handleUpdateLocationItems(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -637,9 +641,10 @@ func (t *Tools) handleListItems(ctx context.Context, request mcp.CallToolRequest
 	if err != nil {
 		return shared.ToolError("failed to list inventory items: %v", err), nil
 	}
-	return shared.ToolJSON(map[string]any{
+	items, messages := dedupeBackorderMessages(rows)
+	return shared.ToolJSON(withBackorderMessages(map[string]any{
 		"total": len(rows),
-		"items": rows,
+		"items": items,
 		"filters": shared.SetFilters(map[string]any{
 			"location_ids": params.LocationIDs,
 			"product_ids":  params.ProductIDs,
@@ -648,7 +653,7 @@ func (t *Tools) handleListItems(ctx context.Context, request mcp.CallToolRequest
 			"page":         params.Page,
 			"limit":        params.Limit,
 		}),
-	})
+	}, messages))
 }
 
 func (t *Tools) handleGetItem(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -661,10 +666,11 @@ func (t *Tools) handleGetItem(ctx context.Context, request mcp.CallToolRequest) 
 	if err != nil {
 		return shared.ToolError("failed to get inventory item %d: %v", variantID, err), nil
 	}
-	return shared.ToolJSON(map[string]any{
+	items, messages := dedupeBackorderMessages([]json.RawMessage{row})
+	return shared.ToolJSON(withBackorderMessages(map[string]any{
 		"variant_id": variantID,
-		"item":       row,
-	})
+		"item":       items[0],
+	}, messages))
 }
 
 func (t *Tools) handleUpdateItemsBatch(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
