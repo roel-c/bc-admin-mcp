@@ -883,25 +883,44 @@ type ProductChannelAssignment struct {
 	ChannelID int `json:"channel_id"`
 }
 
+// MaxPriceListLayers is the maximum number of fallback layers per price list
+// (verified against the API: a 6th layer returns 422).
+const MaxPriceListLayers = 5
+
+// PriceListLayer is one fallback ("cascading") price list reference. Layers are
+// evaluated in array order after the primary list.
+type PriceListLayer struct {
+	PriceListID int `json:"price_list_id"`
+}
+
 // PriceList represents a BigCommerce price list (GET /v3/pricelists).
+// Layers is always non-nil after decoding so an unlayered list serializes as [].
 type PriceList struct {
-	ID           int    `json:"id,omitempty"`
-	Name         string `json:"name,omitempty"`
-	Active       bool   `json:"active"`
-	DateCreated  string `json:"date_created,omitempty"`
-	DateModified string `json:"date_modified,omitempty"`
+	ID           int              `json:"id,omitempty"`
+	Name         string           `json:"name,omitempty"`
+	Active       bool             `json:"active"`
+	Layers       []PriceListLayer `json:"layers"`
+	DateCreated  string           `json:"date_created,omitempty"`
+	DateModified string           `json:"date_modified,omitempty"`
 }
 
 // PriceListCreate is the payload for POST /v3/pricelists.
 type PriceListCreate struct {
-	Name   string `json:"name"`
-	Active *bool  `json:"active,omitempty"`
+	Name   string           `json:"name"`
+	Active *bool            `json:"active,omitempty"`
+	Layers []PriceListLayer `json:"layers,omitempty"`
 }
 
 // PriceListUpdate is the payload for PUT /v3/pricelists/{price_list_id}.
+//
+// Layers has three states, which the API distinguishes:
+//   - nil pointer: field omitted, layers unchanged
+//   - pointer to an empty slice: serializes as [], removes all layers
+//   - pointer to a non-empty slice: replaces the whole set
 type PriceListUpdate struct {
-	Name   *string `json:"name,omitempty"`
-	Active *bool   `json:"active,omitempty"`
+	Name   *string           `json:"name,omitempty"`
+	Active *bool             `json:"active,omitempty"`
+	Layers *[]PriceListLayer `json:"layers,omitempty"`
 }
 
 // PriceListListParams encodes supported list filters for GET /v3/pricelists.

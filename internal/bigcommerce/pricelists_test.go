@@ -2,6 +2,7 @@ package bigcommerce
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"strings"
@@ -118,4 +119,69 @@ func TestDeletePriceListAssignmentsRequiresFilter(t *testing.T) {
 	err := c.DeletePriceListAssignments(context.Background(), PriceListAssignmentDeleteParams{})
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "at least one assignment filter is required")
+}
+
+func TestPriceListUpdateLayersThreeStatesMarshal(t *testing.T) {
+	empty := []PriceListLayer{}
+	set := []PriceListLayer{{PriceListID: 13}, {PriceListID: 12}}
+	name := "x"
+
+	cases := map[string]struct {
+		in   PriceListUpdate
+		want string
+	}{
+		"omitted":     {PriceListUpdate{Name: &name}, `{"name":"x"}`},
+		"clear":       {PriceListUpdate{Layers: &empty}, `{"layers":[]}`},
+		"replace":     {PriceListUpdate{Layers: &set}, `{"layers":[{"price_list_id":13},{"price_list_id":12}]}`},
+		"create-omit": {PriceListUpdate{}, `{}`},
+	}
+	for label, tc := range cases {
+		raw, err := json.Marshal(tc.in)
+		require.NoError(t, err, label)
+		require.JSONEq(t, tc.want, string(raw), label)
+	}
+}
+
+func TestPriceListDecodeKeepsLayersAndNormalizesMissing(t *testing.T) {
+	c := newTestPromotionsClient(t, roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		var body string
+		switch req.URL.Path {
+		case "/stores/hash/v3/pricelists/15":
+			body = `{"data":{"id":15,"name":"Primary","active":true,"layers":[{"price_list_id":13},{"price_list_id":12}]},"meta":{}}`
+		default:
+			body = `{"data":{"id":13,"name":"Lib 3","active":true},"meta":{}}` // API omitted layers
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Header: http.Header{}}, nil
+	}))
+
+	primary, err := c.GetPriceList(context.Background(), 15)
+	require.NoError(t, err)
+	require.Equal(t, []PriceListLayer{{PriceListID: 13}, {PriceListID: 12}}, primary.Layers)
+
+	plain, err := c.GetPriceList(context.Background(), 13)
+	require.NoError(t, err)
+	require.NotNil(t, plain.Layers)
+	out, err := json.Marshal(plain)
+	require.NoError(t, err)
+	require.Contains(t, string(out), `"layers":[]`)
+}
+
+func TestUpdatePriceListSendsLayersBody(t *testing.T) {
+	var got string
+	c := newTestPromotionsClient(t, roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		require.Equal(t, http.MethodPut, req.Method)
+		b, _ := io.ReadAll(req.Body)
+		got = string(b)
+		return &http.Response{
+			StatusCode: 200,
+			Body:       io.NopCloser(strings.NewReader(`{"data":{"id":24,"name":"P","active":true,"layers":[]},"meta":{}}`)),
+			Header:     http.Header{},
+		}, nil
+	}))
+
+	empty := []PriceListLayer{}
+	out, err := c.UpdatePriceList(context.Background(), 24, PriceListUpdate{Layers: &empty})
+	require.NoError(t, err)
+	require.JSONEq(t, `{"layers":[]}`, got)
+	require.Empty(t, out.Layers)
 }

@@ -62,6 +62,7 @@ func (c *Client) GetPriceList(ctx context.Context, priceListID int) (*PriceList,
 	if err := json.Unmarshal(body, &env); err != nil {
 		return nil, fmt.Errorf("parse price list %d response: %w", priceListID, err)
 	}
+	env.Data.normalize()
 	return &env.Data, nil
 }
 
@@ -78,6 +79,7 @@ func (c *Client) CreatePriceList(ctx context.Context, payload PriceListCreate) (
 	if err := json.Unmarshal(body, &env); err != nil {
 		return nil, fmt.Errorf("parse create price list response: %w", err)
 	}
+	env.Data.normalize()
 	return &env.Data, nil
 }
 
@@ -94,6 +96,7 @@ func (c *Client) UpdatePriceList(ctx context.Context, priceListID int, payload P
 	if err := json.Unmarshal(body, &env); err != nil {
 		return nil, fmt.Errorf("parse update price list response: %w", err)
 	}
+	env.Data.normalize()
 	return &env.Data, nil
 }
 
@@ -405,6 +408,13 @@ func usesExplicitPagination(page, limit int, before, after string) bool {
 	return page > 0 || limit > 0 || before != "" || after != ""
 }
 
+// normalize makes Layers non-nil so JSON output shows [] rather than null.
+func (p *PriceList) normalize() {
+	if p.Layers == nil {
+		p.Layers = []PriceListLayer{}
+	}
+}
+
 func decodePriceLists(raw []json.RawMessage) ([]PriceList, error) {
 	out := make([]PriceList, 0, len(raw))
 	for i, r := range raw {
@@ -412,6 +422,7 @@ func decodePriceLists(raw []json.RawMessage) ([]PriceList, error) {
 		if err := json.Unmarshal(r, &row); err != nil {
 			return nil, fmt.Errorf("unmarshal price list at index %d: %w", i, err)
 		}
+		row.normalize()
 		out = append(out, row)
 	}
 	return out, nil

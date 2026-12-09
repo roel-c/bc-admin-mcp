@@ -242,3 +242,279 @@ func (s *PriceListsToolsSuite) TestUpsertAssignmentConfirmed() {
 	data := s.parseJSON(res)
 	s.Equal("completed", data["status"])
 }
+
+func (s *PriceListsToolsSuite) layerLists(ids ...int) []bigcommerce.PriceList {
+	out := make([]bigcommerce.PriceList, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, bigcommerce.PriceList{ID: id, Name: "List", Active: true, Layers: []bigcommerce.PriceListLayer{}})
+	}
+	return out
+}
+
+func layerObjs(ids ...int) []any {
+	out := make([]any, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, map[string]any{"price_list_id": float64(id)})
+	}
+	return out
+}
+
+func (s *PriceListsToolsSuite) TestCreateWithLayersPreviewWarnsOnInactiveLayer() {
+	lists := s.layerLists(11, 12)
+	lists[1].Active = false
+	s.mockBC.EXPECT().
+		ListPriceLists(gomock.Any(), gomock.Any()).
+		DoAndReturn(func(_ context.Context, p bigcommerce.PriceListListParams) ([]bigcommerce.PriceList, error) {
+			s.Equal([]int{12, 11}, p.IDs)
+			return lists, nil // returned out of order on purpose
+		})
+
+	res, err := s.callTool("catalog/pricelists/create", map[string]any{
+		"name":   "Primary",
+		"layers": layerObjs(12, 11),
+	})
+	s.NoError(err)
+	s.False(res.IsError)
+	data := s.parseJSON(res)
+	s.Equal("pending_confirmation", data["status"])
+	s.Equal([]any{float64(12), float64(11)}, data["would_create"].(map[string]any)["layers"])
+
+	details := data["layer_details"].([]any)
+	s.Require().Len(details, 2)
+	s.Equal(float64(12), details[0].(map[string]any)["price_list_id"], "details follow layer order")
+	s.Equal(float64(1), details[0].(map[string]any)["position"])
+	s.Contains(data["warnings"].([]any)[0], "layer 12")
+	s.Contains(data["warnings"].([]any)[0], "inactive")
+}
+
+func (s *PriceListsToolsSuite) TestCreateWithLayersConfirmedPassesLayersInOrder() {
+	s.mockBC.EXPECT().ListPriceLists(gomock.Any(), gomock.Any()).Return(s.layerLists(13, 12), nil)
+	s.mockBC.EXPECT().
+		CreatePriceList(gomock.Any(), gomock.Any()).
+		DoAndReturn(func(_ context.Context, payload bigcommerce.PriceListCreate) (*bigcommerce.PriceList, error) {
+			s.Equal([]bigcommerce.PriceListLayer{{PriceListID: 13}, {PriceListID: 12}}, payload.Layers)
+			return &bigcommerce.PriceList{ID: 20, Name: payload.Name, Active: true, Layers: payload.Layers}, nil
+		})
+
+	res, err := s.callTool("catalog/pricelists/create", map[string]any{
+		"name":      "Primary",
+		"layers":    []any{float64(13), map[string]any{"price_list_id": float64(12)}}, // bare id and object forms
+		"confirmed": true,
+	})
+	s.NoError(err)
+	s.False(res.IsError)
+	s.Equal("completed", s.parseJSON(res)["status"])
+}
+
+func (s *PriceListsToolsSuite) TestCreateLayersValidation() {
+	cases := map[string]struct {
+		layers any
+		want   string
+	}{
+		"more than five": {layerObjs(1, 2, 3, 4, 5, 6), "at most 5 layers"},
+		"duplicate":      {layerObjs(3, 3), "duplicate price list id 3"},
+		"null":           {nil, "must not be null"},
+		"not an array":   {"11", "must be an array"},
+		"missing id":     {[]any{map[string]any{}}, "price_list_id is required"},
+		"fractional":     {[]any{float64(1.5)}, "must be an integer"},
+	}
+	for name, tc := range cases {
+		s.Run(name, func() {
+			res, err := s.callTool("catalog/pricelists/create", map[string]any{"name": "P", "layers": tc.layers})
+			s.NoError(err)
+			s.True(res.IsError)
+			s.Contains(res.Content[0].(mcp.TextContent).Text, tc.want)
+		})
+	}
+}
+
+func (s *PriceListsToolsSuite) TestCreateLayersRejectsMissingLayerList() {
+	s.mockBC.EXPECT().ListPriceLists(gomock.Any(), gomock.Any()).Return(s.layerLists(11), nil)
+	res, err := s.callTool("catalog/pricelists/create", map[string]any{"name": "P", "layers": layerObjs(11, 999)})
+	s.NoError(err)
+	s.True(res.IsError)
+	s.Contains(res.Content[0].(mcp.TextContent).Text, "not found: [999]")
+}
+
+func (s *PriceListsToolsSuite) TestUpdateLayersOnlyPreviewShowsReorderDiff() {
+	s.mockBC.EXPECT().GetPriceList(gomock.Any(), 24).Return(&bigcommerce.PriceList{
+		ID: 24, Name: "Primary", Active: true,
+		Layers: []bigcommerce.PriceListLayer{{PriceListID: 11}, {PriceListID: 12}},
+	}, nil)
+	s.mockBC.EXPECT().ListPriceLists(gomock.Any(), gomock.Any()).Return(s.layerLists(11, 12), nil)
+
+	res, err := s.callTool("catalog/pricelists/update", map[string]any{
+		"price_list_id": float64(24),
+		"layers":        layerObjs(12, 11),
+	})
+	s.NoError(err)
+	s.False(res.IsError, "a layers-only update must be allowed")
+	data := s.parseJSON(res)
+	s.Equal("pending_confirmation", data["status"])
+	change := data["layers_change"].(map[string]any)
+	s.Equal([]any{float64(11), float64(12)}, change["before"])
+	s.Equal([]any{float64(12), float64(11)}, change["after"])
+	s.Equal(true, change["reordered"])
+	s.Equal(false, change["unchanged"])
+	s.Empty(change["added"])
+	s.Empty(change["removed"])
+}
+
+func (s *PriceListsToolsSuite) TestUpdateReplacingWithSubsetWarnsAboutRemovedLayers() {
+	s.mockBC.EXPECT().GetPriceList(gomock.Any(), 24).Return(&bigcommerce.PriceList{
+		ID: 24, Name: "Primary", Active: true,
+		Layers: []bigcommerce.PriceListLayer{{PriceListID: 11}, {PriceListID: 12}, {PriceListID: 13}},
+	}, nil)
+	s.mockBC.EXPECT().ListPriceLists(gomock.Any(), gomock.Any()).Return(s.layerLists(12), nil)
+
+	res, err := s.callTool("catalog/pricelists/update", map[string]any{
+		"price_list_id": float64(24),
+		"layers":        layerObjs(12),
+	})
+	s.NoError(err)
+	data := s.parseJSON(res)
+	change := data["layers_change"].(map[string]any)
+	s.Equal([]any{float64(11), float64(13)}, change["removed"])
+	s.Contains(data["warnings"].([]any)[0], "will be removed")
+}
+
+func (s *PriceListsToolsSuite) TestUpdateLayersConfirmedSendsReplacement() {
+	s.mockBC.EXPECT().GetPriceList(gomock.Any(), 24).Return(&bigcommerce.PriceList{ID: 24, Name: "Primary", Active: true}, nil)
+	s.mockBC.EXPECT().ListPriceLists(gomock.Any(), gomock.Any()).Return(s.layerLists(13, 12), nil)
+	s.mockBC.EXPECT().
+		UpdatePriceList(gomock.Any(), 24, gomock.Any()).
+		DoAndReturn(func(_ context.Context, _ int, payload bigcommerce.PriceListUpdate) (*bigcommerce.PriceList, error) {
+			s.Nil(payload.Name)
+			s.Nil(payload.Active)
+			s.Require().NotNil(payload.Layers)
+			s.Equal([]bigcommerce.PriceListLayer{{PriceListID: 13}, {PriceListID: 12}}, *payload.Layers)
+			return &bigcommerce.PriceList{ID: 24, Layers: *payload.Layers}, nil
+		})
+
+	res, err := s.callTool("catalog/pricelists/update", map[string]any{
+		"price_list_id": float64(24),
+		"layers":        layerObjs(13, 12),
+		"confirmed":     true,
+	})
+	s.NoError(err)
+	s.False(res.IsError)
+}
+
+func (s *PriceListsToolsSuite) TestUpdateEmptyLayersClearsWithoutLookup() {
+	s.mockBC.EXPECT().GetPriceList(gomock.Any(), 24).Return(&bigcommerce.PriceList{
+		ID: 24, Name: "Primary", Active: true, Layers: []bigcommerce.PriceListLayer{{PriceListID: 11}},
+	}, nil)
+	s.mockBC.EXPECT().
+		UpdatePriceList(gomock.Any(), 24, gomock.Any()).
+		DoAndReturn(func(_ context.Context, _ int, payload bigcommerce.PriceListUpdate) (*bigcommerce.PriceList, error) {
+			s.Require().NotNil(payload.Layers, "[] must be sent, not omitted")
+			s.Empty(*payload.Layers)
+			raw, err := json.Marshal(payload)
+			s.NoError(err)
+			s.JSONEq(`{"layers":[]}`, string(raw))
+			return &bigcommerce.PriceList{ID: 24, Layers: []bigcommerce.PriceListLayer{}}, nil
+		})
+
+	res, err := s.callTool("catalog/pricelists/update", map[string]any{
+		"price_list_id": float64(24),
+		"layers":        []any{},
+		"confirmed":     true,
+	})
+	s.NoError(err)
+	s.False(res.IsError)
+}
+
+func (s *PriceListsToolsSuite) TestUpdateOmittedLayersLeavesThemOut() {
+	s.mockBC.EXPECT().GetPriceList(gomock.Any(), 24).Return(&bigcommerce.PriceList{
+		ID: 24, Name: "Primary", Active: true, Layers: []bigcommerce.PriceListLayer{{PriceListID: 11}},
+	}, nil)
+	s.mockBC.EXPECT().
+		UpdatePriceList(gomock.Any(), 24, gomock.Any()).
+		DoAndReturn(func(_ context.Context, _ int, payload bigcommerce.PriceListUpdate) (*bigcommerce.PriceList, error) {
+			s.Nil(payload.Layers, "omitted layers must not be sent")
+			raw, err := json.Marshal(payload)
+			s.NoError(err)
+			s.JSONEq(`{"name":"Renamed"}`, string(raw))
+			return &bigcommerce.PriceList{ID: 24, Name: "Renamed"}, nil
+		})
+
+	res, err := s.callTool("catalog/pricelists/update", map[string]any{
+		"price_list_id": float64(24),
+		"name":          "Renamed",
+		"confirmed":     true,
+	})
+	s.NoError(err)
+	s.False(res.IsError)
+}
+
+func (s *PriceListsToolsSuite) TestUpdateLayersRejectsNullAndSelfReference() {
+	for name, tc := range map[string]struct {
+		layers any
+		want   string
+	}{
+		"null": {nil, "must not be null"},
+		"self": {layerObjs(24), "cannot be a layer of itself"},
+	} {
+		s.Run(name, func() {
+			s.mockBC.EXPECT().GetPriceList(gomock.Any(), 24).Return(&bigcommerce.PriceList{ID: 24, Active: true}, nil)
+			res, err := s.callTool("catalog/pricelists/update", map[string]any{
+				"price_list_id": float64(24),
+				"layers":        tc.layers,
+			})
+			s.NoError(err)
+			s.True(res.IsError)
+			s.Contains(res.Content[0].(mcp.TextContent).Text, tc.want)
+		})
+	}
+}
+
+func (s *PriceListsToolsSuite) TestUpdateWithNoFieldsMentionsLayers() {
+	s.mockBC.EXPECT().GetPriceList(gomock.Any(), 24).Return(&bigcommerce.PriceList{ID: 24, Active: true}, nil)
+	res, err := s.callTool("catalog/pricelists/update", map[string]any{"price_list_id": float64(24)})
+	s.NoError(err)
+	s.True(res.IsError)
+	s.Contains(res.Content[0].(mcp.TextContent).Text, "name, active, or layers")
+}
+
+func (s *PriceListsToolsSuite) TestUpdateDeactivatingLayeredPrimaryWarns() {
+	s.mockBC.EXPECT().GetPriceList(gomock.Any(), 24).Return(&bigcommerce.PriceList{
+		ID: 24, Name: "Primary", Active: true, Layers: []bigcommerce.PriceListLayer{{PriceListID: 11}},
+	}, nil)
+	res, err := s.callTool("catalog/pricelists/update", map[string]any{
+		"price_list_id": float64(24),
+		"active":        false,
+	})
+	s.NoError(err)
+	data := s.parseJSON(res)
+	s.Contains(data["warnings"].([]any)[0], "none of its layers are evaluated")
+}
+
+func (s *PriceListsToolsSuite) TestDeletePreviewListsPriceListsUsingItAsLayer() {
+	s.mockBC.EXPECT().GetPriceList(gomock.Any(), 11).Return(&bigcommerce.PriceList{ID: 11, Name: "Lib 1", Active: true}, nil)
+	s.mockBC.EXPECT().ListPriceLists(gomock.Any(), gomock.Any()).Return([]bigcommerce.PriceList{
+		{ID: 11, Name: "Lib 1", Active: true},
+		{ID: 15, Name: "Overrides", Active: true, Layers: []bigcommerce.PriceListLayer{{PriceListID: 13}, {PriceListID: 11}}},
+		{ID: 16, Name: "Other", Active: true, Layers: []bigcommerce.PriceListLayer{{PriceListID: 13}}},
+	}, nil)
+
+	res, err := s.callTool("catalog/pricelists/delete", map[string]any{"price_list_id": float64(11)})
+	s.NoError(err)
+	s.False(res.IsError)
+	data := s.parseJSON(res)
+	s.Equal("pending_confirmation", data["status"])
+	usedBy := data["used_as_layer_by"].([]any)
+	s.Require().Len(usedBy, 1)
+	s.Equal(float64(15), usedBy[0].(map[string]any)["id"])
+	s.Contains(data["warning"], "silently removes")
+}
+
+func (s *PriceListsToolsSuite) TestDeletePreviewWithoutLayerUsersHasNoWarning() {
+	s.mockBC.EXPECT().GetPriceList(gomock.Any(), 11).Return(&bigcommerce.PriceList{ID: 11, Name: "Lib 1", Active: true}, nil)
+	s.mockBC.EXPECT().ListPriceLists(gomock.Any(), gomock.Any()).Return(s.layerLists(11, 12), nil)
+
+	res, err := s.callTool("catalog/pricelists/delete", map[string]any{"price_list_id": float64(11)})
+	s.NoError(err)
+	data := s.parseJSON(res)
+	s.NotContains(data, "used_as_layer_by")
+	s.NotContains(data, "warning")
+}

@@ -421,7 +421,7 @@ Scope required: `store_price_lists`
 | GET | `/v3/pricelists/{id}/records` | Get all price records | Paginated |
 | PUT | `/v3/pricelists/{id}/records` | Upsert price records (bulk) | Serial — no parallel |
 | DELETE | `/v3/pricelists/{id}/records` | Delete price records | |
-| GET | `/v3/pricelists/records` | Get records across all price lists | Available in API, currently not surfaced in MCP |
+| GET | `/v3/pricelists/records` | _Not usable_ | Returns `400 Input is invalid` for every filter combination tried (2026-12-09 probe) — appears to be parsed as `/{price_list_id}/…`. Do not build on it; read per list via `/{id}/records` |
 | GET | `/v3/pricelists/assignments` | List price list assignments | |
 | POST | `/v3/pricelists/assignments` | Create price list assignments (batch) | Batch limit 25 |
 | PUT | `/v3/pricelists/{price_list_id}/assignments` | Upsert one price list assignment | Single assignment per call |
@@ -433,6 +433,17 @@ Scope required: `store_price_lists`
 - `catalog/pricelists/*` (list/get/create/update/delete)
 - `catalog/pricelists/records/*` (list/upsert/delete)
 - `catalog/pricelists/assignments/*` (list/create_batch/upsert/delete)
+
+**Cascading price lists (`layers`)** — verified against the live API (2026-12-09):
+
+- `layers` is `[{ "price_list_id": n }]` on create, update, get and list; evaluated in array order after the primary list. Lists with none return `[]`.
+- Maximum **5** layers (a 6th returns 422 `The number of layers cannot exceed 5.`). The OpenAPI text saying 1 is stale.
+- PUT semantics: omitted = unchanged, `[]` = remove all, non-empty = **replaces** the whole set. `null` also clears silently, so the MCP rejects it.
+- API 422s: self-reference, duplicate ids, nonexistent id.
+- Accepted without error: inactive layer (kept, skipped at resolution), deactivating a primary that has layers, a layer that has its own layers (nested resolution is undocumented).
+- **Deleting a list that is a layer succeeds silently** and BigCommerce removes it from the primary's `layers`. The MCP delete preview scans all lists and warns.
+- Only the primary list needs an assignment; fallback lists need none.
+- `prices_entered_with_tax` is not returned on price lists, and sending it on create returned 422 (`error.expected.jsstring`). Inclusive/exclusive mismatches are therefore left to the API's 422.
 
 All write operations are preview→confirm, and `catalog/pricelists/records/upsert` is R2 with a conservative **100-row** cap per tool call and serial execution policy.
 

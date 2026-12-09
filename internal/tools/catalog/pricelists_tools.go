@@ -36,7 +36,8 @@ func (p *PriceLists) RegisterTools(reg *discovery.Registry) {
 		Tier:    middleware.TierR0,
 		Summary: "List price lists",
 		Description: "GET /v3/pricelists with optional filters and pagination. " +
-			"Price lists are catalog pricing overlays used by channel/customer-group assignment.",
+			"Price lists are catalog pricing overlays used by channel/customer-group assignment. " +
+			"Each row includes layers (cascading fallback lists in priority order; [] if none).",
 		Tool: mcp.NewTool("catalog_pricelists_list",
 			mcp.WithDescription("List price lists with optional ID/name/date filters."),
 			mcp.WithNumber("id", mcp.Description("Exact price list ID filter.")),
@@ -61,7 +62,7 @@ func (p *PriceLists) RegisterTools(reg *discovery.Registry) {
 		Path:        "catalog/pricelists/get",
 		Tier:        middleware.TierR0,
 		Summary:     "Get one price list",
-		Description: "GET /v3/pricelists/{price_list_id}.",
+		Description: "GET /v3/pricelists/{price_list_id}. Includes layers (fallback price lists, in priority order).",
 		Tool: mcp.NewTool("catalog_pricelists_get",
 			mcp.WithDescription("Fetch one price list by ID."),
 			mcp.WithNumber("price_list_id", mcp.Description("Price list ID."), mcp.Required()),
@@ -70,29 +71,47 @@ func (p *PriceLists) RegisterTools(reg *discovery.Registry) {
 	})
 
 	reg.RegisterTool(&discovery.ToolDef{
-		Path:        "catalog/pricelists/create",
-		Tier:        middleware.TierR1,
-		Summary:     "Create a price list",
-		Description: "POST /v3/pricelists. Preview first; pass confirmed=true to execute.",
+		Path:    "catalog/pricelists/create",
+		Tier:    middleware.TierR1,
+		Summary: "Create a price list",
+		Description: "POST /v3/pricelists. Optional layers = cascading fallback lists (max 5, evaluated in order). " +
+			"Preview first; pass confirmed=true to execute.",
 		Tool: mcp.NewTool("catalog_pricelists_create",
 			mcp.WithDescription("Create a price list. Preview first, then pass confirmed=true."),
 			mcp.WithString("name", mcp.Description("Unique price list name."), mcp.Required()),
 			mcp.WithBoolean("active", mcp.Description("Whether the list is active; defaults to true if omitted.")),
+			mcp.WithArray("layers",
+				mcp.Description("Cascading fallback price lists [{price_list_id}], max 5, evaluated in array order after this list. Only this primary list needs a customer group/channel assignment; fallback lists need none. Inclusive and exclusive-tax lists cannot be layered together."),
+				mcp.Items(map[string]any{
+					"type":       "object",
+					"properties": map[string]any{"price_list_id": map[string]any{"type": "number"}},
+					"required":   []string{"price_list_id"},
+				}),
+			),
 			mcp.WithBoolean("confirmed", mcp.Description("Set true after reviewing preview.")),
 		),
 		Handler: p.handleCreatePriceList,
 	})
 
 	reg.RegisterTool(&discovery.ToolDef{
-		Path:        "catalog/pricelists/update",
-		Tier:        middleware.TierR1,
-		Summary:     "Update a price list",
-		Description: "PUT /v3/pricelists/{price_list_id}. Fetches current state for preview; pass confirmed=true to apply.",
+		Path:    "catalog/pricelists/update",
+		Tier:    middleware.TierR1,
+		Summary: "Update a price list",
+		Description: "PUT /v3/pricelists/{price_list_id}. Fetches current state for preview; pass confirmed=true to apply. " +
+			"layers: omit = unchanged, [] = remove all, non-empty = replace the whole set.",
 		Tool: mcp.NewTool("catalog_pricelists_update",
-			mcp.WithDescription("Update a price list. Provide one or more patch fields; preview then confirmed=true."),
+			mcp.WithDescription("Update a price list. Provide one or more of name, active, layers; preview then confirmed=true."),
 			mcp.WithNumber("price_list_id", mcp.Description("Price list ID."), mcp.Required()),
 			mcp.WithString("name", mcp.Description("New price list name.")),
 			mcp.WithBoolean("active", mcp.Description("Set active state.")),
+			mcp.WithArray("layers",
+				mcp.Description("Cascading fallback lists [{price_list_id}], max 5, evaluated in array order. Omit to leave layers unchanged; [] removes all; a non-empty array REPLACES the whole set (lists not included are removed). null is rejected."),
+				mcp.Items(map[string]any{
+					"type":       "object",
+					"properties": map[string]any{"price_list_id": map[string]any{"type": "number"}},
+					"required":   []string{"price_list_id"},
+				}),
+			),
 			mcp.WithBoolean("confirmed", mcp.Description("Set true after reviewing preview.")),
 		),
 		Handler: p.handleUpdatePriceList,
@@ -102,7 +121,7 @@ func (p *PriceLists) RegisterTools(reg *discovery.Registry) {
 		Path:        "catalog/pricelists/delete",
 		Tier:        middleware.TierR3,
 		Summary:     "Delete a price list",
-		Description: "DELETE /v3/pricelists/{price_list_id}. Destructive; preview first then confirmed=true.",
+		Description: "DELETE /v3/pricelists/{price_list_id}. Destructive; preview lists any price lists that use it as a layer, then confirmed=true.",
 		Tool: mcp.NewTool("catalog_pricelists_delete",
 			mcp.WithDescription("Delete a price list by ID. Preview first; confirmed=true to execute."),
 			mcp.WithNumber("price_list_id", mcp.Description("Price list ID."), mcp.Required()),
@@ -346,16 +365,42 @@ func (p *PriceLists) handleCreatePriceList(ctx context.Context, request mcp.Call
 		return toolError("%s", err.Error()), nil
 	}
 
-	preview := map[string]any{
-		"status":       "pending_confirmation",
-		"would_create": map[string]any{"name": name, "active": activeOrDefault(hasActive, active)},
-		"message":      "Review the new price list payload. Pass confirmed=true to execute.",
+	layers, hasLayers, err := parsePriceListLayers(args, 0)
+	if err != nil {
+		return toolError("%s", err.Error()), nil
+	}
+	var layerDetails []map[string]any
+	var warnings []string
+	if len(layers) > 0 {
+		layerDetails, warnings, err = p.describeLayers(ctx, layers)
+		if err != nil {
+			return toolError("%s", err.Error()), nil
+		}
+		if !activeOrDefault(hasActive, active) {
+			warnings = append(warnings, "the new price list is inactive: none of its layers are evaluated until it is activated")
+		}
+	}
+
+	wouldCreate := map[string]any{"name": name, "active": activeOrDefault(hasActive, active)}
+	if hasLayers {
+		wouldCreate["layers"] = layerIDs(layers)
 	}
 	if !middleware.IsConfirmed(request) {
+		preview := map[string]any{
+			"status":       "pending_confirmation",
+			"would_create": wouldCreate,
+			"message":      "Review the new price list payload. Pass confirmed=true to execute.",
+		}
+		if len(layerDetails) > 0 {
+			preview["layer_details"] = layerDetails
+		}
+		if len(warnings) > 0 {
+			preview["warnings"] = warnings
+		}
 		return toolJSON(preview)
 	}
 
-	payload := bigcommerce.PriceListCreate{Name: name}
+	payload := bigcommerce.PriceListCreate{Name: name, Layers: layers}
 	if hasActive {
 		payload.Active = &active
 	}
@@ -385,6 +430,7 @@ func (p *PriceLists) handleUpdatePriceList(ctx context.Context, request mcp.Call
 		"id":     current.ID,
 		"name":   current.Name,
 		"active": current.Active,
+		"layers": layerIDs(current.Layers),
 	}
 	patchFields := 0
 
@@ -407,17 +453,58 @@ func (p *PriceLists) handleUpdatePriceList(ctx context.Context, request mcp.Call
 		wouldApply["active"] = b
 		patchFields++
 	}
+	layers, hasLayers, err := parsePriceListLayers(args, priceListID)
+	if err != nil {
+		return toolError("%s", err.Error()), nil
+	}
+	var layerDetails []map[string]any
+	var warnings []string
+	var layersChange map[string]any
+	if hasLayers {
+		layerDetails, warnings, err = p.describeLayers(ctx, layers)
+		if err != nil {
+			return toolError("%s", err.Error()), nil
+		}
+		payload.Layers = &layers
+		wouldApply["layers"] = layerIDs(layers)
+		layersChange = layerDiff(current.Layers, layers)
+		patchFields++
+		if removed, _ := layersChange["removed"].([]int); len(removed) > 0 && len(layers) > 0 {
+			warnings = append(warnings, fmt.Sprintf(
+				"a non-empty layers array replaces the whole set: layer(s) %v will be removed because they are not listed", removed))
+		}
+	}
 	if patchFields == 0 {
-		return toolError("at least one of name or active is required for update"), nil
+		return toolError("at least one of name, active, or layers is required for update"), nil
+	}
+
+	effectiveActive := current.Active
+	if payload.Active != nil {
+		effectiveActive = *payload.Active
+	}
+	finalLayers := current.Layers
+	if hasLayers {
+		finalLayers = layers
+	}
+	if (hasLayers || payload.Active != nil) && !effectiveActive && len(finalLayers) > 0 {
+		warnings = append(warnings, "the primary price list is inactive: none of its layers are evaluated")
 	}
 
 	if !middleware.IsConfirmed(request) {
-		return toolJSON(map[string]any{
+		preview := map[string]any{
 			"status":      "pending_confirmation",
 			"price_list":  current,
 			"would_apply": wouldApply,
 			"message":     "Review the update diff. Pass confirmed=true to execute.",
-		})
+		}
+		if layersChange != nil {
+			preview["layers_change"] = layersChange
+			preview["layer_details"] = layerDetails
+		}
+		if len(warnings) > 0 {
+			preview["warnings"] = warnings
+		}
+		return toolJSON(preview)
 	}
 
 	updated, err := p.bc.UpdatePriceList(ctx, priceListID, payload)
@@ -443,11 +530,25 @@ func (p *PriceLists) handleDeletePriceList(ctx context.Context, request mcp.Call
 	}
 
 	if !middleware.IsConfirmed(request) {
-		return toolJSON(map[string]any{
+		preview := map[string]any{
 			"status":     "pending_confirmation",
 			"price_list": current,
 			"message":    fmt.Sprintf("Will delete price list %d (%q). Pass confirmed=true to execute.", current.ID, current.Name),
-		})
+		}
+		users, usageErr := p.priceListsUsingAsLayer(ctx, priceListID)
+		switch {
+		case usageErr != nil:
+			preview["layer_usage_check"] = fmt.Sprintf("could not check whether other lists use this one as a layer: %v", usageErr)
+		case len(users) > 0:
+			usedBy := make([]map[string]any, 0, len(users))
+			for _, u := range users {
+				usedBy = append(usedBy, map[string]any{"id": u.ID, "name": u.Name, "active": u.Active})
+			}
+			preview["used_as_layer_by"] = usedBy
+			preview["warning"] = fmt.Sprintf(
+				"This list is a fallback layer of %d other price list(s). BigCommerce deletes it without error and silently removes it from their layers, changing the prices those lists resolve.", len(users))
+		}
+		return toolJSON(preview)
 	}
 
 	if err := p.bc.DeletePriceList(ctx, priceListID); err != nil {
