@@ -43,6 +43,7 @@ type resolveCandidate struct {
 	rank        int
 	primary     bigcommerce.PriceList
 	chain       []bigcommerce.PriceList // active lists only, primary first
+	positions   []int                   // per chain entry: 0 for the primary, else the layer's configured 1-based position
 }
 
 type resolveSource struct {
@@ -278,7 +279,7 @@ func (p *PriceLists) handleResolvePrices(ctx context.Context, request mcp.CallTo
 				e["role"] = "primary"
 			} else {
 				e["role"] = "layer"
-				e["layer_position"] = i
+				e["layer_position"] = c.positions[i]
 			}
 			chain = append(chain, e)
 		}
@@ -349,7 +350,8 @@ func buildResolveCandidates(assignments []bigcommerce.PriceListAssignment, listB
 		c := resolveCandidate{assignments: []bigcommerce.PriceListAssignment{a}, rank: rank, primary: primary}
 		if primary.Active {
 			c.chain = append(c.chain, primary)
-			for _, l := range primary.Layers {
+			c.positions = append(c.positions, 0)
+			for pos, l := range primary.Layers {
 				layer, ok := listByID[l.PriceListID]
 				if !ok {
 					*warnings = append(*warnings, fmt.Sprintf("price list %d lists layer %d, which was not found", primary.ID, l.PriceListID))
@@ -357,6 +359,7 @@ func buildResolveCandidates(assignments []bigcommerce.PriceListAssignment, listB
 				}
 				if layer.Active {
 					c.chain = append(c.chain, layer)
+					c.positions = append(c.positions, pos+1)
 					if len(layer.Layers) > 0 {
 						*warnings = append(*warnings, fmt.Sprintf(
 							"layer %d (%q) has its own layers, which BigCommerce ignores (nested layers are not evaluated); only price list %d's direct layers were walked", layer.ID, layer.Name, primary.ID))
@@ -388,7 +391,7 @@ func simulateChain(c resolveCandidate, variantID int, recordsByList map[int]map[
 		if i == 0 {
 			kind = "primary"
 		}
-		return resolveSource{kind: kind, list: &l, position: i, price: price}
+		return resolveSource{kind: kind, list: &l, position: c.positions[i], price: price}
 	}
 	return resolveSource{kind: "catalog"}
 }

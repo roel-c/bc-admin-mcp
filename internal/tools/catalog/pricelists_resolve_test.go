@@ -129,12 +129,12 @@ func (s *PriceListsToolsSuite) TestResolveAttributesPrimaryLayersAndCatalog() {
 	src := v2["source"].(map[string]any)
 	s.Equal("layer", src["type"])
 	s.Equal(float64(13), src["price_list_id"])
-	s.Equal(float64(1), src["layer_position"], "inactive layer 12 is skipped, so 13 is position 1")
+	s.Equal(float64(1), src["layer_position"])
 
 	v3 := variantRow(data, 3)
 	src = v3["source"].(map[string]any)
 	s.Equal(float64(11), src["price_list_id"])
-	s.Equal(float64(2), src["layer_position"])
+	s.Equal(float64(3), src["layer_position"], "configured position, as the update preview reports it; inactive 12 keeps slot 2")
 
 	v4 := variantRow(data, 4)
 	s.Equal("catalog", v4["source"].(map[string]any)["type"])
@@ -143,7 +143,8 @@ func (s *PriceListsToolsSuite) TestResolveAttributesPrimaryLayersAndCatalog() {
 	cands := data["candidates"].([]any)
 	s.Require().Len(cands, 1, "assignment for group 17 must not match")
 	chain := cands[0].(map[string]any)["evaluated_chain"].([]any)
-	s.Len(chain, 3, "primary + two active layers")
+	s.Require().Len(chain, 3, "primary + two active layers")
+	s.Equal(float64(3), chain[2].(map[string]any)["layer_position"], "evaluated_chain uses configured positions too")
 	s.NotNil(data["warnings"], "warnings must serialize as [] not null")
 	s.Empty(data["warnings"])
 }

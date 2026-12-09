@@ -206,7 +206,10 @@ func (s *PriceListsToolsSuite) TestDeleteRecordsAPIAliasPreviewShowsSelectors() 
 	s.False(res.IsError)
 	data := s.parseJSON(res)
 	s.Equal("pending_confirmation", data["status"])
-	s.Equal([]any{float64(5)}, data["selectors"].(map[string]any)["variant_ids"])
+	sel := data["selectors"].(map[string]any)
+	s.Equal([]any{float64(5)}, sel["variant_ids"])
+	s.NotContains(sel, "skus", "unused selectors are omitted, not shown as null")
+	s.Equal("all", sel["currency"], "no currency filter deletes the records in every currency")
 }
 
 func (s *PriceListsToolsSuite) TestDeleteRecordsRejectsBothFormsOfASelector() {

@@ -714,14 +714,22 @@ func (p *PriceLists) handleDeletePriceListRecords(ctx context.Context, request m
 	}
 
 	if !middleware.IsConfirmed(request) {
+		selectors := map[string]any{}
+		if len(params.VariantIDs) > 0 {
+			selectors["variant_ids"] = params.VariantIDs
+		}
+		if len(params.SKUs) > 0 {
+			selectors["skus"] = params.SKUs
+		}
+		if params.Currency != "" {
+			selectors["currency"] = params.Currency
+		} else {
+			selectors["currency"] = "all"
+		}
 		return toolJSON(map[string]any{
 			"status":        "pending_confirmation",
 			"price_list_id": priceListID,
-			"selectors": map[string]any{
-				"variant_ids": params.VariantIDs,
-				"skus":        params.SKUs,
-				"currency":    params.Currency,
-			},
+			"selectors":     selectors,
 			"message": "Will delete selected price list records. Pass confirmed=true to execute.",
 		})
 	}
