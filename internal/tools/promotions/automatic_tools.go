@@ -100,7 +100,7 @@ func (a *AutomaticPromotions) RegisterTools(reg *discovery.Registry) {
 		Description: fmt.Sprintf("POST /v3/promotions with redemption_type forced to AUTOMATIC. "+
 			"Pass the full promotion as 'promotion' (object). Shape is validated locally before posting "+
 			"(rules required, action one-of, condition tree, item matchers, notifications, customer.group_ids "+
-			"vs excluded_group_ids mutual exclusion). Soft-warn surfaces when the store already has ≥%d ENABLED "+
+			"vs excluded_group_ids mutual exclusion). "+ruleShapeHelp+"Soft-warn surfaces when the store already has ≥%d ENABLED "+
 			"promotions (BC recommends < %d). R2 high-risk: preview shows the resolved payload, %d-rule warning "+
 			"if applicable; pass confirmed=true to execute.",
 			activePromotionsSoftWarnAt, activePromotionsSoftWarnAt, rulesPerPromotionSoftWarn,
