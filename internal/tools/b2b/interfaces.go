@@ -18,6 +18,7 @@ type B2BCompanyAPI interface {
 	GetB2BCompany(ctx context.Context, companyID int) (*bigcommerce.B2BCompany, error)
 	CreateB2BCompany(ctx context.Context, payload bigcommerce.B2BCompanyCreate) (*bigcommerce.B2BCompany, error)
 	BulkCreateB2BCompanies(ctx context.Context, payloads []bigcommerce.B2BCompanyCreate) ([]int, error)
+	BulkUpdateB2BCompanies(ctx context.Context, items []bigcommerce.B2BCompanyBulkUpdateItem) (any, error)
 	UpdateB2BCompany(ctx context.Context, companyID int, payload bigcommerce.B2BCompanyUpdate) (*bigcommerce.B2BCompany, error)
 	SetB2BCompanyStatus(ctx context.Context, companyID int, action string) (*bigcommerce.B2BCompany, error)
 	DeleteB2BCompany(ctx context.Context, companyID int) error
@@ -59,6 +60,7 @@ type B2BCompanyAPI interface {
 	AssignCustomerOrdersToCompany(ctx context.Context, customerID int) error
 	ReassignOrdersToCompany(ctx context.Context, customerID, bcGroupID int) error
 	ListB2BOrderExtraFields(ctx context.Context, params string) ([]bigcommerce.B2BExtraFieldDef, error)
+	ListB2BOrders(ctx context.Context, p bigcommerce.B2BOrderListParams) (*bigcommerce.B2BOrderPage, error)
 	// Invoices & receipts (read-only)
 	ListB2BInvoices(ctx context.Context, params string) ([]map[string]any, error)
 	GetB2BInvoice(ctx context.Context, invoiceID string) (map[string]any, error)
@@ -83,6 +85,7 @@ type B2BCompanyAPI interface {
 	RemoveB2BQuoteShippingRate(ctx context.Context, quoteID int) error
 	ListB2BQuoteCustomShippingMethods(ctx context.Context) ([]map[string]any, error)
 	ListB2BQuoteExtraFields(ctx context.Context, params string) ([]bigcommerce.B2BExtraFieldDef, error)
+	SendB2BQuoteEmail(ctx context.Context, req bigcommerce.B2BQuoteEmail) error
 	// Payments, credit, and net terms (read-only)
 	ListB2BPaymentMethods(ctx context.Context) ([]bigcommerce.B2BPaymentMethod, error)
 	ListB2BCompanyPaymentMethods(ctx context.Context, companyID int) ([]bigcommerce.B2BCompanyPaymentMethod, error)
@@ -136,6 +139,7 @@ type B2BCompanyAPI interface {
 	CreateB2BAddress(ctx context.Context, payload bigcommerce.B2BAddressCreate) (*bigcommerce.B2BAddress, error)
 	UpdateB2BAddress(ctx context.Context, addressID int, payload bigcommerce.B2BAddressCreate) (*bigcommerce.B2BAddress, error)
 	DeleteB2BAddress(ctx context.Context, addressID int) error
+	BulkCreateB2BAddresses(ctx context.Context, items []bigcommerce.B2BAddressCreate) (any, error)
 }
 
 // Compile-time check that *bigcommerce.Client satisfies BCCustomerManager.

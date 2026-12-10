@@ -56,6 +56,7 @@ func (ct *CompanyTools) RegisterTools(reg *discovery.Registry) {
 	ct.registerCompanyTools(reg)
 	ct.registerUserTools(reg)
 	ct.registerAddressTools(reg)
+	ct.registerBatchTools(reg)
 	ct.registerRoleTools(reg)
 	ct.registerPermissionTools(reg)
 	ct.registerHierarchyTools(reg)
