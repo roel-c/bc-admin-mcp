@@ -121,10 +121,10 @@ func registerCategories(reg *discovery.Registry, b2bEnabled bool) {
 	reg.RegisterCategory("customers/shopper_profiles", "Shopper profiles (Enterprise): list/create/delete and segments-for-profile lookup.")
 
 	reg.RegisterCategory("marketing", "Marketing: automatic and coupon promotions, coupon codes, and store-wide promotion settings.")
-	reg.RegisterCategory("marketing/promotions", "Promotions engine: AUTOMATIC (cart-triggered) and COUPON (code-required) redemption types, plus store-wide promotion settings.")
+	reg.RegisterCategory("marketing/promotions", "Promotions engine: AUTOMATIC and COUPON redemption types, store-wide settings, archive/unarchive for either type, latest_task (code import progress).")
 	reg.RegisterCategory("marketing/promotions/automatic", "Automatic promotions: list/get/create/update/set_status/delete. Redemption type locked to AUTOMATIC; supports rules, actions, and conditions.")
 	reg.RegisterCategory("marketing/promotions/coupon", "Coupon promotions: list/get/create/update/set_status/delete. Redemption type locked to COUPON; validates coupon_type and BULK-only multiple_codes.")
-	reg.RegisterCategory("marketing/promotions/coupon/codes", "Coupon code management: list, create_single (R1), generate_bulk (R2, BULK promotions only), delete (R3, ≤40 ids/call).")
+	reg.RegisterCategory("marketing/promotions/coupon/codes", "Coupon codes: list, find (by string), create_single, generate_bulk, import (CSV), reschedule, delete, delete_by_code. Bulk ops need coupon_type=BULK.")
 	reg.RegisterCategory("marketing/promotions/settings", "Store-wide promotion settings: get and update global toggles for multi-coupon checkout, zero-price triggers, and discount calculation behavior.")
 
 	reg.RegisterCategory("inventory", "Inventory-domain operations: location lifecycle, item visibility/updates, backorders, and guarded absolute/relative adjustments.")
@@ -277,8 +277,11 @@ func registerTools(reg *discovery.Registry, bc *bigcommerce.Client, b2bBC *bigco
 	couponPromotions := promotions.NewCouponPromotions(bc, cache)
 	couponPromotions.RegisterTools(reg)
 
-	couponCodes := promotions.NewCouponCodes(bc)
+	couponCodes := promotions.NewCouponCodes(bc, uploadDir)
 	couponCodes.RegisterTools(reg)
+
+	promotionLifecycle := promotions.NewPromotionLifecycle(bc, cache)
+	promotionLifecycle.RegisterTools(reg)
 
 	promotionSettings := promotions.NewPromotionSettingsTools(bc, cache)
 	promotionSettings.RegisterTools(reg)

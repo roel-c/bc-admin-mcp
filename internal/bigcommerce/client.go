@@ -8,7 +8,11 @@ import (
 	"io"
 	"log/slog"
 	"math"
+	"mime"
+	"mime/multipart"
 	"net/http"
+	"net/textproto"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -124,7 +128,41 @@ func (c *Client) Do(ctx context.Context, method, url string, body any) (*http.Re
 			return nil, nil, fmt.Errorf("marshal request body: %w", err)
 		}
 	}
+	return c.doBytes(ctx, method, url, bodyBytes, "application/json")
+}
 
+// PostMultipart uploads one file as multipart/form-data to a V3 endpoint,
+// with the same throttling, rate-limit handling and retry as Do. The part's
+// Content-Type is derived from the file extension, falling back to content
+// sniffing.
+func (c *Client) PostMultipart(ctx context.Context, path, fieldName, fileName string, fileData []byte) ([]byte, error) {
+	var buf bytes.Buffer
+	w := multipart.NewWriter(&buf)
+	partType := mime.TypeByExtension(filepath.Ext(fileName))
+	if partType == "" {
+		partType = http.DetectContentType(fileData)
+	}
+	partHeader := make(textproto.MIMEHeader)
+	partHeader.Set("Content-Disposition",
+		fmt.Sprintf(`form-data; name="%s"; filename="%s"`,
+			multipartQuoteEscaper.Replace(fieldName), multipartQuoteEscaper.Replace(fileName)))
+	partHeader.Set("Content-Type", partType)
+	fw, err := w.CreatePart(partHeader)
+	if err != nil {
+		return nil, fmt.Errorf("create multipart field: %w", err)
+	}
+	if _, err := fw.Write(fileData); err != nil {
+		return nil, fmt.Errorf("write multipart file: %w", err)
+	}
+	if err := w.Close(); err != nil {
+		return nil, fmt.Errorf("close multipart writer: %w", err)
+	}
+	_, body, err := c.doBytes(ctx, http.MethodPost, c.v3URL(path), buf.Bytes(), w.FormDataContentType())
+	return body, err
+}
+
+// doBytes runs the request/retry loop for an already-encoded body.
+func (c *Client) doBytes(ctx context.Context, method, url string, bodyBytes []byte, contentType string) (*http.Response, []byte, error) {
 	newReqBody := func() io.Reader {
 		if bodyBytes == nil {
 			return nil
@@ -143,7 +181,7 @@ func (c *Client) Do(ctx context.Context, method, url string, body any) (*http.Re
 			return nil, nil, fmt.Errorf("create request: %w", err)
 		}
 		req.Header.Set("X-Auth-Token", c.authToken)
-		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Content-Type", contentType)
 		req.Header.Set("Accept", "application/json")
 
 		resp, err := c.httpClient.Do(req)

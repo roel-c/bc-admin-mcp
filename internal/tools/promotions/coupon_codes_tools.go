@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 	"time"
 
@@ -27,12 +28,15 @@ const maxCouponCodeDeleteIDs = 40
 // and surface BigCommerce's per-endpoint constraints (cursor pagination,
 // charset rules, batch caps) as explicit tool-layer checks.
 type CouponCodes struct {
-	bc BigCommercePromotionsAPI
+	bc        BigCommercePromotionsAPI
+	uploadDir string
 }
 
-// NewCouponCodes constructs the coupon-codes tool handlers.
-func NewCouponCodes(bc BigCommercePromotionsAPI) *CouponCodes {
-	return &CouponCodes{bc: bc}
+// NewCouponCodes constructs the coupon-codes tool handlers. uploadDir
+// (BC_UPLOAD_DIR) confines the files codes/import may read; empty disables
+// file_path imports, leaving inline csv.
+func NewCouponCodes(bc BigCommercePromotionsAPI, uploadDir string) *CouponCodes {
+	return &CouponCodes{bc: bc, uploadDir: uploadDir}
 }
 
 // RegisterTools wires the marketing/promotions/coupon/codes/* tools into the
@@ -51,6 +55,9 @@ func (cc *CouponCodes) RegisterTools(reg *discovery.Registry) {
 			mcp.WithString("after", mcp.Description("Cursor for the next page (from a previous response).")),
 			mcp.WithString("before", mcp.Description("Cursor for the previous page.")),
 			mcp.WithNumber("limit", mcp.Description("Page size (BigCommerce default applies when unset).")),
+			mcp.WithString("code", mcp.Description("Exact code filter.")),
+			mcp.WithString("valid_from_min", mcp.Description("Only codes with a custom valid_from on or after this time (RFC3339, or Unix seconds).")),
+			mcp.WithString("valid_until_max", mcp.Description("Only codes with a custom valid_until on or before this time (RFC3339, or Unix seconds).")),
 		),
 		Handler: cc.handleList,
 	})
@@ -128,6 +135,41 @@ func (cc *CouponCodes) RegisterTools(reg *discovery.Registry) {
 		),
 		Handler: cc.handleDelete,
 	})
+
+	cc.registerBulkTools(reg)
+}
+
+// readOptionalUnixTime reads an RFC3339 string, a numeric string, or a
+// number of Unix seconds, returning 0 when the key is absent.
+func readOptionalUnixTime(args map[string]any, key string) (int64, error) {
+	v, ok := args[key]
+	if !ok || v == nil {
+		return 0, nil
+	}
+	switch x := v.(type) {
+	case float64:
+		if x < 1 || x != math.Trunc(x) {
+			return 0, fmt.Errorf("%s must be a positive whole number of Unix seconds", key)
+		}
+		return int64(x), nil
+	case string:
+		if x == "" {
+			return 0, nil
+		}
+		if n, err := strconv.ParseInt(x, 10, 64); err == nil {
+			if n < 1 {
+				return 0, fmt.Errorf("%s must be a positive whole number of Unix seconds", key)
+			}
+			return n, nil
+		}
+		t, err := time.Parse(time.RFC3339, x)
+		if err != nil {
+			return 0, fmt.Errorf("%s must be RFC3339 (e.g. 2026-09-01T00:00:00+00:00) or Unix seconds", key)
+		}
+		return t.Unix(), nil
+	default:
+		return 0, fmt.Errorf("%s must be an RFC3339 string or Unix seconds", key)
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -151,6 +193,19 @@ func (cc *CouponCodes) handleList(ctx context.Context, request mcp.CallToolReque
 		return shared.ToolError("%s", err.Error()), nil
 	} else if ok {
 		params.Limit = limit
+	}
+	if s, ok := readOptionalString(args, "code"); ok {
+		params.Code = s
+	}
+	for _, f := range []struct {
+		key string
+		dst *int64
+	}{{"valid_from_min", &params.ValidFromMin}, {"valid_until_max", &params.ValidUntilMax}} {
+		ts, err := readOptionalUnixTime(args, f.key)
+		if err != nil {
+			return shared.ToolError("%s", err.Error()), nil
+		}
+		*f.dst = ts
 	}
 
 	resp, err := cc.bc.ListCouponCodes(ctx, id, params)
@@ -338,6 +393,14 @@ func (cc *CouponCodes) handleGenerateBulk(ctx context.Context, request mcp.CallT
 	}
 	if strings.ToUpper(parent.CouponType) != bigcommerce.CouponTypeBulk {
 		return shared.ToolError("promotion %d has coupon_type=%q; codegen requires coupon_type=BULK. Update the promotion to BULK before generating codes, or use codes/create_single for individual codes.", id, parent.CouponType), nil
+	}
+	if parent.IsArchived != nil && *parent.IsArchived {
+		return shared.ToolError("promotion %d is archived; unarchive it (marketing/promotions/unarchive) before generating codes", id), nil
+	}
+	if req.Schedule != nil {
+		if err := checkScheduleWithinPromotion(req.Schedule, parent); err != nil {
+			return shared.ToolError("%s", err.Error()), nil
+		}
 	}
 
 	if !middleware.IsConfirmedFromArgs(args) {
