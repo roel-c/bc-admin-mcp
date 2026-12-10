@@ -21,6 +21,7 @@ import (
 
 func (ct *CompanyTools) registerQuoteTools(reg *discovery.Registry) {
 	ct.registerQuoteConvertTools(reg)
+	ct.registerQuoteEmailTools(reg)
 
 	reg.RegisterTool(&discovery.ToolDef{
 		Path:    "b2b/quotes/list",

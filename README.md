@@ -505,6 +505,7 @@ The `b2b/` root only registers when `BC_B2B_ENABLED=true`; it reuses the existin
 | `b2b/companies/get` | R0 | Company details by ID |
 | `b2b/companies/create` | R1 | Create company + initial admin user; optional `customer_group_id` (Independent Companies behavior only); optional MSF `origin_channel_id`/`channel_ids`; preview → **`confirmed`** |
 | `b2b/companies/bulk_create` | R1 | Create up to 10 companies in one call (`companies_json`); preview → **`confirmed`** |
+| `b2b/companies/bulk_update` | R2 | Update profile fields on up to 10 companies (`companies_json`); preview looks up each company; **`confirmed`** |
 | `b2b/companies/update` | R1 | Update company profile fields, including reassigning `customer_group_id`; preview → **`confirmed`** |
 | `b2b/companies/set_status` | R2 | Approve, reject, or deactivate a company; preview → **`confirmed`** |
 | `b2b/companies/delete` | R3 | Permanently delete company, all users, and (by default) their linked BC customer accounts (`delete_bc_customers=false` to keep); preview → **`confirmed`** |
@@ -520,6 +521,7 @@ The `b2b/` root only registers when `BC_B2B_ENABLED=true`; it reuses the existin
 | `b2b/companies/users/extra_fields` | R0 | List user extra-field definitions |
 | `b2b/companies/addresses/list` | R0 | List company addresses; filter by billing/shipping/country |
 | `b2b/companies/addresses/create` | R1 | Add an address to a company; preview → **`confirmed`** |
+| `b2b/companies/addresses/bulk_create` | R1 | Create up to 10 addresses across companies (`addresses_json`); `country_code` required outside the US; preview → **`confirmed`** |
 | `b2b/companies/addresses/update` | R1 | Full PUT update of a company address; preview → **`confirmed`** |
 | `b2b/companies/addresses/delete` | R2 | Remove a company address; preview → **`confirmed`** |
 | `b2b/companies/attachments/list` | R0 | List a company's file attachments |
@@ -535,6 +537,7 @@ The `b2b/` root only registers when `BC_B2B_ENABLED=true`; it reuses the existin
 | `b2b/companies/hierarchy/attach_parent` | R1 | Set a parent above a company; preview → **`confirmed`** |
 | `b2b/companies/hierarchy/detach_subsidiary` | R2 | Remove a subsidiary's parent link; preview → **`confirmed`** |
 | `b2b/channels/list` \| `get` | R0 | List storefront channels / get one by BigCommerce channel ID |
+| `b2b/orders/list` | R0 | One page of orders with B2B data (company, PO, extra fields); filter by company, dates, channels; returns `total_count` / `next_offset` |
 | `b2b/orders/get` | R0 | B2B view of an order (PO number, company, extra fields) by BC order ID |
 | `b2b/orders/update` | R1 | Set an order's PO number / extra fields; preview → **`confirmed`** |
 | `b2b/orders/assign_customer_orders` | R2 | Attach a buyer's historical orders to their company; preview → **`confirmed`** |
@@ -547,6 +550,7 @@ The `b2b/` root only registers when `BC_B2B_ENABLED=true`; it reuses the existin
 | `b2b/quotes/convert_to_order` | R2 | Convert up to 10 quotes → orders (prefer ≤3–5/call); shipping/checkout/customer/consignment/convert/status/assign; already-ordered → `already_converted`; stops before invoice/payment; `partial_success`; preview → **`confirmed`** |
 | `b2b/quotes/assign_to_order` | R2 | Associate an existing order with a quote; preview → **`confirmed`** |
 | `b2b/quotes/pdf_export` | R0 | Backend-detail PDF download link for a quote |
+| `b2b/quotes/send_email` | R3 | Email a quote to its buyer with a built-in template (optional PDF, CC); preview shows recipients → **`confirmed`** |
 | `b2b/quotes/shipping/rates` \| `custom_methods` | R0 | Available shipping rates / store-wide custom shipping methods |
 | `b2b/quotes/shipping/select` | R1 | Assign a shipping rate to a quote; preview → **`confirmed`** |
 | `b2b/quotes/shipping/remove` | R2 | Clear a quote's shipping rate; preview → **`confirmed`** |

@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"math"
-	"strconv"
 	"strings"
 	"time"
 
@@ -139,39 +138,6 @@ func (cc *CouponCodes) RegisterTools(reg *discovery.Registry) {
 	cc.registerBulkTools(reg)
 }
 
-// readOptionalUnixTime reads an RFC3339 string, a numeric string, or a
-// number of Unix seconds, returning 0 when the key is absent.
-func readOptionalUnixTime(args map[string]any, key string) (int64, error) {
-	v, ok := args[key]
-	if !ok || v == nil {
-		return 0, nil
-	}
-	switch x := v.(type) {
-	case float64:
-		if x < 1 || x != math.Trunc(x) {
-			return 0, fmt.Errorf("%s must be a positive whole number of Unix seconds", key)
-		}
-		return int64(x), nil
-	case string:
-		if x == "" {
-			return 0, nil
-		}
-		if n, err := strconv.ParseInt(x, 10, 64); err == nil {
-			if n < 1 {
-				return 0, fmt.Errorf("%s must be a positive whole number of Unix seconds", key)
-			}
-			return n, nil
-		}
-		t, err := time.Parse(time.RFC3339, x)
-		if err != nil {
-			return 0, fmt.Errorf("%s must be RFC3339 (e.g. 2026-09-01T00:00:00+00:00) or Unix seconds", key)
-		}
-		return t.Unix(), nil
-	default:
-		return 0, fmt.Errorf("%s must be an RFC3339 string or Unix seconds", key)
-	}
-}
-
 // ---------------------------------------------------------------------------
 // list
 // ---------------------------------------------------------------------------
@@ -201,7 +167,7 @@ func (cc *CouponCodes) handleList(ctx context.Context, request mcp.CallToolReque
 		key string
 		dst *int64
 	}{{"valid_from_min", &params.ValidFromMin}, {"valid_until_max", &params.ValidUntilMax}} {
-		ts, err := readOptionalUnixTime(args, f.key)
+		ts, err := shared.ReadOptionalUnixTime(args, f.key)
 		if err != nil {
 			return shared.ToolError("%s", err.Error()), nil
 		}
