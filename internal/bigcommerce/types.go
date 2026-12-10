@@ -1787,6 +1787,18 @@ type CouponCode struct {
 	MaxUsesPerCustomer int    `json:"max_uses_per_customer,omitempty"`
 	CurrentUses        int    `json:"current_uses,omitempty"`
 	Created            string `json:"created,omitempty"`
+	// Schedule is a custom validity window for the code. It is always present
+	// on reads (null when the code inherits the promotion's schedule), so a
+	// pointer with omitempty keeps it out of anything we marshal for writes.
+	Schedule *CouponCodeSchedule `json:"schedule,omitempty"`
+}
+
+// CouponCodeSchedule is a custom validity window for a coupon code, contained
+// within the parent promotion's schedule. Times are RFC3339 UTC. ValidUntil
+// nil means no end, which is only allowed when the promotion has no end date.
+type CouponCodeSchedule struct {
+	ValidFrom  string  `json:"valid_from"`
+	ValidUntil *string `json:"valid_until"`
 }
 
 // CouponCodeCreate is the POST body for /v3/promotions/{id}/codes.
@@ -1819,21 +1831,20 @@ type CouponCodeCursors struct {
 
 // CodeGenRequest is the POST body for /v3/promotions/{id}/codegen. BC caps
 // batch_size at 250 per call; we surface that limit explicitly here.
+//
+// Field names follow BigCommerce's schema exactly. BigCommerce silently
+// ignores unknown fields on this endpoint (it still returns 201), so a wrong
+// name does not error — it just produces default codes.
 type CodeGenRequest struct {
-	BatchSize          int    `json:"batch_size"`
-	Prefix             string `json:"prefix,omitempty"`
-	Suffix             string `json:"suffix,omitempty"`
-	Length             int    `json:"length,omitempty"` // 6..16 documented
-	Format             string `json:"format,omitempty"` // "NUMBERS" | "LETTERS" | "ALPHANUMERIC"
-	Separator          string `json:"separator,omitempty"`
-	MaxUses            *int   `json:"max_uses,omitempty"`
-	MaxUsesPerCustomer *int   `json:"max_uses_per_customer,omitempty"`
-}
-
-// CodeGenResponse is the response shape from /v3/promotions/{id}/codegen.
-// BigCommerce returns the freshly generated codes inline.
-type CodeGenResponse struct {
-	Generated []CouponCode `json:"data"`
+	BatchSize          int                 `json:"batch_size"`
+	Prefix             string              `json:"prefix,omitempty"`
+	Suffix             string              `json:"suffix,omitempty"`
+	Delimiter          string              `json:"delimiter,omitempty"`          // "_" or "-"; only applied next to a prefix/suffix
+	CodeLength         int                 `json:"code_length,omitempty"`        // 6..16 (random part only), default 16
+	ExcludeCharacters  []string            `json:"exclude_characters,omitempty"` // single A-Z / 0-9 characters to leave out
+	MaxUses            *int                `json:"max_uses,omitempty"`
+	MaxUsesPerCustomer *int                `json:"max_uses_per_customer,omitempty"`
+	Schedule           *CouponCodeSchedule `json:"schedule,omitempty"`
 }
 
 // ---------------------------------------------------------------------------

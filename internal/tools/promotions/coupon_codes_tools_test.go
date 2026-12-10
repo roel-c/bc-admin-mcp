@@ -215,26 +215,53 @@ func (s *CouponCodesSuite) TestGenerateBulkRejectsBatchSizeAboveCap() {
 	s.Contains(textOf(res), "cannot exceed BigCommerce's per-call limit of 250")
 }
 
-func (s *CouponCodesSuite) TestGenerateBulkRejectsBadLength() {
+func (s *CouponCodesSuite) TestGenerateBulkRejectsBadCodeLength() {
 	res, err := s.call("marketing/promotions/coupon/codes/generate_bulk", map[string]any{
 		"promotion_id": float64(11),
 		"batch_size":   float64(10),
-		"length":       float64(20),
+		"code_length":  float64(20),
 	})
 	s.NoError(err)
 	s.True(res.IsError)
-	s.Contains(textOf(res), "length must be between 6 and 16")
+	s.Contains(textOf(res), "code_length must be between 6 and 16")
 }
 
-func (s *CouponCodesSuite) TestGenerateBulkRejectsBadFormat() {
+// BigCommerce silently ignores unknown codegen fields, so the retired
+// "format" argument must fail loudly instead of being dropped.
+func (s *CouponCodesSuite) TestGenerateBulkRejectsRetiredFormatArg() {
 	res, err := s.call("marketing/promotions/coupon/codes/generate_bulk", map[string]any{
 		"promotion_id": float64(11),
 		"batch_size":   float64(10),
-		"format":       "EMOJI",
+		"format":       "NUMBERS",
 	})
 	s.NoError(err)
 	s.True(res.IsError)
-	s.Contains(textOf(res), "format must be one of")
+	s.Contains(textOf(res), "format is not supported")
+	s.Contains(textOf(res), "exclude_characters")
+}
+
+func (s *CouponCodesSuite) TestGenerateBulkRejectsBadDelimiterAndAffix() {
+	res, err := s.call("marketing/promotions/coupon/codes/generate_bulk", map[string]any{
+		"promotion_id": float64(11),
+		"batch_size":   float64(10),
+		"prefix":       "lower",
+		"delimiter":    "/",
+	})
+	s.NoError(err)
+	s.True(res.IsError)
+	s.Contains(textOf(res), "prefix may only contain capital letters")
+	s.Contains(textOf(res), "delimiter must be a single _ or -")
+}
+
+func (s *CouponCodesSuite) TestGenerateBulkRejectsBadSchedule() {
+	res, err := s.call("marketing/promotions/coupon/codes/generate_bulk", map[string]any{
+		"promotion_id": float64(11),
+		"batch_size":   float64(10),
+		"schedule":     map[string]any{"valid_until": "2026-12-31T00:00:00Z"},
+	})
+	s.NoError(err)
+	s.True(res.IsError)
+	s.Contains(textOf(res), "schedule.valid_from is required")
 }
 
 func (s *CouponCodesSuite) TestGenerateBulkRefusesSingleCouponPromotion() {
@@ -279,8 +306,7 @@ func (s *CouponCodesSuite) TestGenerateBulkPreviewBlocksWithoutConfirm() {
 	res, err := s.call("marketing/promotions/coupon/codes/generate_bulk", map[string]any{
 		"promotion_id": float64(11),
 		"batch_size":   float64(50),
-		"length":       float64(8),
-		"format":       "ALPHANUMERIC",
+		"code_length":  float64(8),
 		"prefix":       "SUM",
 	})
 	s.NoError(err)
@@ -291,28 +317,74 @@ func (s *CouponCodesSuite) TestGenerateBulkPreviewBlocksWithoutConfirm() {
 }
 
 func (s *CouponCodesSuite) TestGenerateBulkExecutesOnConfirm() {
+	var sent bigcommerce.CodeGenRequest
 	gomock.InOrder(
 		s.mockBC.EXPECT().
 			GetPromotion(gomock.Any(), 11).
 			Return(&bigcommerce.Promotion{ID: 11, RedemptionType: "COUPON", CouponType: "BULK"}, nil),
 		s.mockBC.EXPECT().
 			GenerateCouponCodes(gomock.Any(), 11, gomock.Any()).
-			Return(&bigcommerce.CodeGenResult{ID: 1, BatchSize: 2}, nil),
+			DoAndReturn(func(_ context.Context, _ int, req bigcommerce.CodeGenRequest) (*bigcommerce.CodeGenResult, error) {
+				sent = req
+				return &bigcommerce.CodeGenResult{
+					BatchSize: 2,
+					Created:   "2026-01-01T00:00:00+00:00",
+					Codes:     []bigcommerce.GeneratedCode{{Code: "SUM-AAAAAA"}, {Code: "SUM-BBBBBB"}},
+				}, nil
+			}),
 	)
 
 	res, err := s.call("marketing/promotions/coupon/codes/generate_bulk", map[string]any{
-		"promotion_id": float64(11),
-		"batch_size":   float64(2),
-		"length":       float64(6),
-		"format":       "ALPHANUMERIC",
-		"prefix":       "SUM",
-		"confirmed":    true,
+		"promotion_id":       float64(11),
+		"batch_size":         float64(2),
+		"code_length":        float64(6),
+		"prefix":             "SUM",
+		"delimiter":          "-",
+		"exclude_characters": []any{"O", "0"},
+		"confirmed":          true,
 	})
 	s.NoError(err)
 	data := s.parseJSON(res)
 	s.Equal("generated", data["status"])
 	s.Equal(float64(2), data["generated_count"])
-	s.Contains(data["message"], "codes/list")
+	s.Equal([]any{"SUM-AAAAAA", "SUM-BBBBBB"}, data["codes"])
+
+	// The wire request must use BigCommerce's field names.
+	s.Equal(6, sent.CodeLength)
+	s.Equal("-", sent.Delimiter)
+	s.Equal([]string{"O", "0"}, sent.ExcludeCharacters)
+	body, _ := json.Marshal(sent)
+	s.JSONEq(`{"batch_size":2,"prefix":"SUM","delimiter":"-","code_length":6,"exclude_characters":["O","0"]}`, string(body))
+}
+
+// The pre-fix argument names still work as aliases and are sent under
+// BigCommerce's names.
+func (s *CouponCodesSuite) TestGenerateBulkAcceptsLegacyAliases() {
+	var sent bigcommerce.CodeGenRequest
+	gomock.InOrder(
+		s.mockBC.EXPECT().
+			GetPromotion(gomock.Any(), 11).
+			Return(&bigcommerce.Promotion{ID: 11, RedemptionType: "COUPON", CouponType: "BULK"}, nil),
+		s.mockBC.EXPECT().
+			GenerateCouponCodes(gomock.Any(), 11, gomock.Any()).
+			DoAndReturn(func(_ context.Context, _ int, req bigcommerce.CodeGenRequest) (*bigcommerce.CodeGenResult, error) {
+				sent = req
+				return &bigcommerce.CodeGenResult{BatchSize: 1, Codes: []bigcommerce.GeneratedCode{{Code: "X"}}}, nil
+			}),
+	)
+
+	res, err := s.call("marketing/promotions/coupon/codes/generate_bulk", map[string]any{
+		"promotion_id": float64(11),
+		"batch_size":   float64(1),
+		"length":       float64(8),
+		"separator":    "_",
+		"prefix":       "A",
+		"confirmed":    true,
+	})
+	s.NoError(err)
+	s.False(res.IsError)
+	s.Equal(8, sent.CodeLength)
+	s.Equal("_", sent.Delimiter)
 }
 
 // ---------------------------------------------------------------------------

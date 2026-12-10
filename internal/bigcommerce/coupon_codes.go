@@ -33,17 +33,25 @@ type couponCodeSingleWire struct {
 	Data CouponCode `json:"data"`
 }
 
-// CodeGenResult describes the codegen batch record BigCommerce returns from
-// POST /promotions/{id}/codegen. NOTE: this response is a single object
-// describing the generation batch — it does NOT contain the minted codes.
-// Retrieve the actual codes via GET /promotions/{id}/codes (ListCouponCodes).
+// CodeGenResult is the batch record BigCommerce returns from
+// POST /promotions/{id}/codegen. The freshly minted codes are returned inline
+// in Codes (verified against a live store), so callers do not need a
+// follow-up list call.
 type CodeGenResult struct {
-	ID        int `json:"id,omitempty"`
-	BatchSize int `json:"batch_size,omitempty"`
+	Created            string              `json:"created,omitempty"`
+	BatchSize          int                 `json:"batch_size,omitempty"`
+	MaxUses            *int                `json:"max_uses,omitempty"`
+	MaxUsesPerCustomer *int                `json:"max_uses_per_customer,omitempty"`
+	Codes              []GeneratedCode     `json:"codes,omitempty"`
+	Schedule           *CouponCodeSchedule `json:"schedule,omitempty"`
 }
 
-// codeGenWire matches the V3 codegen response envelope. Data is an object
-// (the batch record), not an array of codes.
+// GeneratedCode is one entry of CodeGenResult.Codes.
+type GeneratedCode struct {
+	Code string `json:"code"`
+}
+
+// codeGenWire matches the V3 codegen response envelope.
 type codeGenWire struct {
 	Data json.RawMessage `json:"data"`
 }
@@ -149,7 +157,7 @@ func (c *Client) DeleteCouponCodes(ctx context.Context, promotionID int, ids []i
 // BigCommerce constraints:
 //   - The parent promotion's coupon_type must be BULK; SINGLE promotions 422.
 //   - batch_size is required and capped at 250 per request.
-//   - length, when set, must be in [6, 16] (excluding prefix/suffix).
+//   - code_length, when set, must be in [6, 16] (excluding prefix/suffix).
 //
 // We do not enforce coupon_type=BULK at the client layer — the tools layer
 // pre-flights the parent and refuses on SINGLE before the request fires.
@@ -171,9 +179,9 @@ func (c *Client) GenerateCouponCodes(ctx context.Context, promotionID int, req C
 	if err := json.Unmarshal(body, &env); err != nil {
 		return nil, fmt.Errorf("parse codegen response envelope: %w", err)
 	}
-	// data is an object (the batch record); decode best-effort. The codes
-	// themselves are fetched separately via ListCouponCodes.
 	res := &CodeGenResult{}
-	_ = json.Unmarshal(env.Data, res)
+	if err := json.Unmarshal(env.Data, res); err != nil {
+		return nil, fmt.Errorf("parse codegen batch record: %w", err)
+	}
 	return res, nil
 }

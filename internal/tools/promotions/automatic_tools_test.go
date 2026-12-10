@@ -364,7 +364,7 @@ func savedPromotion() *bigcommerce.Promotion {
 		},
 		map[string]any{
 			"action": map[string]any{
-				"shipping": map[string]any{"free_shipping": true},
+				"shipping": map[string]any{"zone_ids": "*"},
 			},
 			"apply_once": false,
 			"stop":       false,
@@ -470,7 +470,7 @@ func (s *AutomaticPromotionsSuite) TestUpdateRulesPatchOutOfRange() {
 	res, err := s.call("marketing/promotions/automatic/update", map[string]any{
 		"promotion_id": float64(100),
 		"rules_patch": []any{
-			map[string]any{"index": float64(99), "replace_with": map[string]any{"action": map[string]any{"shipping": map[string]any{"free_shipping": true}}}},
+			map[string]any{"index": float64(99), "replace_with": map[string]any{"action": map[string]any{"shipping": map[string]any{"zone_ids": "*"}}}},
 		},
 	})
 	s.NoError(err)
