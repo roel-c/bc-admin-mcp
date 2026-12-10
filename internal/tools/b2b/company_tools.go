@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -57,6 +56,7 @@ func (ct *CompanyTools) RegisterTools(reg *discovery.Registry) {
 	ct.registerCompanyTools(reg)
 	ct.registerUserTools(reg)
 	ct.registerAddressTools(reg)
+	ct.registerBatchTools(reg)
 	ct.registerRoleTools(reg)
 	ct.registerPermissionTools(reg)
 	ct.registerHierarchyTools(reg)
@@ -795,21 +795,9 @@ func (ct *CompanyTools) handleAttachmentAdd(ctx context.Context, request mcp.Cal
 		})
 	}
 
-	file, openErr := os.Open(resolvedPath)
-	if openErr != nil {
-		return shared.ToolError("cannot access attachment file"), nil
-	}
-	defer file.Close()
-	openedInfo, statErr := file.Stat()
-	if statErr != nil || !openedInfo.Mode().IsRegular() {
-		return shared.ToolError("attachment path must identify a regular file"), nil
-	}
-	data, readErr := io.ReadAll(io.LimitReader(file, maxB2BAttachmentBytes+1))
+	data, readErr := shared.ReadUploadFile(resolvedPath, maxB2BAttachmentBytes, "the B2B attachment limit of 10MB")
 	if readErr != nil {
-		return shared.ToolError("failed to read attachment file"), nil
-	}
-	if len(data) > maxB2BAttachmentBytes {
-		return shared.ToolError("file exceeds the B2B attachment limit of 10MB"), nil
+		return shared.ToolError("%s", readErr.Error()), nil
 	}
 	a, err := ct.bc.AddB2BCompanyAttachment(ctx, id, fileName, data)
 	if err != nil {
@@ -824,44 +812,7 @@ func (ct *CompanyTools) handleAttachmentAdd(ctx context.Context, request mcp.Cal
 }
 
 func (ct *CompanyTools) resolveAttachmentPath(filePath string) (string, os.FileInfo, error) {
-	if strings.TrimSpace(ct.uploadDir) == "" {
-		return "", nil, fmt.Errorf("attachment uploads are disabled; configure BC_UPLOAD_DIR")
-	}
-	if filepath.IsAbs(filePath) {
-		return "", nil, fmt.Errorf("file_path must be relative to the configured upload directory")
-	}
-	cleanPath := filepath.Clean(filePath)
-	if cleanPath == "." || cleanPath == ".." || strings.HasPrefix(cleanPath, ".."+string(filepath.Separator)) {
-		return "", nil, fmt.Errorf("file_path must remain within the configured upload directory")
-	}
-
-	canonicalRoot, err := filepath.EvalSymlinks(ct.uploadDir)
-	if err != nil {
-		return "", nil, fmt.Errorf("configured upload directory is unavailable")
-	}
-	rootInfo, err := os.Stat(canonicalRoot)
-	if err != nil || !rootInfo.IsDir() {
-		return "", nil, fmt.Errorf("configured upload directory is unavailable")
-	}
-	canonicalFile, err := filepath.EvalSymlinks(filepath.Join(canonicalRoot, cleanPath))
-	if err != nil {
-		return "", nil, fmt.Errorf("cannot access attachment file")
-	}
-	relative, err := filepath.Rel(canonicalRoot, canonicalFile)
-	if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) || filepath.IsAbs(relative) {
-		return "", nil, fmt.Errorf("file_path must remain within the configured upload directory")
-	}
-	info, err := os.Stat(canonicalFile)
-	if err != nil {
-		return "", nil, fmt.Errorf("cannot access attachment file")
-	}
-	if !info.Mode().IsRegular() {
-		return "", nil, fmt.Errorf("attachment path must identify a regular file")
-	}
-	if info.Size() > maxB2BAttachmentBytes {
-		return "", nil, fmt.Errorf("file exceeds the B2B attachment limit of 10MB")
-	}
-	return canonicalFile, info, nil
+	return shared.ResolveUploadPath(ct.uploadDir, filePath, maxB2BAttachmentBytes, "the B2B attachment limit of 10MB")
 }
 
 func (ct *CompanyTools) handleAttachmentDelete(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {

@@ -27,7 +27,8 @@ type BigCommerceAPI interface {
 	// Variants (batch)
 	ListVariantsForProduct(ctx context.Context, productID int) ([]bigcommerce.Variant, error)
 	ListVariantsByProductIDs(ctx context.Context, productIDs []int) ([]bigcommerce.Variant, error)
-	SearchVariants(ctx context.Context, params map[string]string) ([]bigcommerce.Variant, error)
+	SearchVariants(ctx context.Context, params map[string]string) ([]bigcommerce.Variant, error) // all pages; only for bounded id:in lookups (resolve, ≤ 25 ids)
+	SearchVariantsPage(ctx context.Context, params map[string]string, page, limit int) ([]bigcommerce.Variant, bigcommerce.Pagination, error)
 	BatchUpdateVariants(ctx context.Context, updates []bigcommerce.CatalogVariantUpdate) (*bigcommerce.BatchResult, error)
 
 	// Variants (single CRUD)
@@ -116,11 +117,15 @@ type BigCommerceAPI interface {
 	DeletePriceList(ctx context.Context, priceListID int) error
 	ListPriceListRecords(ctx context.Context, priceListID int, params bigcommerce.PriceListRecordListParams) ([]bigcommerce.PriceListRecord, error)
 	UpsertPriceListRecords(ctx context.Context, priceListID int, records []bigcommerce.PriceListRecordUpsert) error
+	UpsertPriceListRecordsBatch(ctx context.Context, records []bigcommerce.PriceListRecordBatchUpsert) error
 	DeletePriceListRecords(ctx context.Context, priceListID int, params bigcommerce.PriceListRecordDeleteParams) error
 	ListPriceListAssignments(ctx context.Context, params bigcommerce.PriceListAssignmentListParams) ([]bigcommerce.PriceListAssignment, error)
 	CreatePriceListAssignments(ctx context.Context, assignments []bigcommerce.PriceListAssignmentCreate) error
 	UpsertPriceListAssignment(ctx context.Context, priceListID int, payload bigcommerce.PriceListAssignmentUpsert) (*bigcommerce.PriceListAssignment, error)
 	DeletePriceListAssignments(ctx context.Context, params bigcommerce.PriceListAssignmentDeleteParams) error
+
+	// Pricing API (storefront-resolved prices; read-only calculation)
+	GetPricingProducts(ctx context.Context, req bigcommerce.PricingProductsRequest) ([]bigcommerce.PricingProduct, error)
 
 	// Brands
 	SearchBrands(ctx context.Context, params map[string]string) ([]bigcommerce.Brand, error)
@@ -135,4 +140,24 @@ type BigCommerceAPI interface {
 	CreateBrandMetafield(ctx context.Context, brandID int, mf bigcommerce.Metafield) (*bigcommerce.Metafield, error)
 	UpdateBrandMetafield(ctx context.Context, brandID, metafieldID int, mf bigcommerce.Metafield) (*bigcommerce.Metafield, error)
 	DeleteBrandMetafield(ctx context.Context, brandID, metafieldID int) error
+
+	// Localization (GraphQL Admin — locales, MSF overrides, translations)
+	ListChannelLocales(ctx context.Context, channelID int) ([]bigcommerce.ChannelLocale, error)
+	ListSupportedLocales(ctx context.Context) ([]bigcommerce.SupportedLocale, error)
+	AddLocale(ctx context.Context, in bigcommerce.AddLocaleInput) (*bigcommerce.ChannelLocale, error)
+	UpdateLocale(ctx context.Context, in bigcommerce.UpdateLocaleInput) (*bigcommerce.ChannelLocale, error)
+	DeleteLocale(ctx context.Context, channelID int, code string) (string, error)
+	DefaultLocaleCode(ctx context.Context, channelID int) (string, error)
+	GetProductLocaleOverrides(ctx context.Context, productID, channelID int, locale string) (*bigcommerce.ProductLocaleOverrides, error)
+	SetProductLocaleOverrides(ctx context.Context, in bigcommerce.ProductLocaleOverrideInput) (*bigcommerce.ProductLocaleOverrides, error)
+	RemoveProductLocaleOverrides(ctx context.Context, productID int, lc bigcommerce.LocaleContext, groups []string) (*bigcommerce.ProductLocaleOverrides, error)
+	GetProductOptionLocaleOverrides(ctx context.Context, productID, channelID int, locale string) (*bigcommerce.ProductOptionLocaleSnapshot, error)
+	SetProductOptionLocaleOverrides(ctx context.Context, in bigcommerce.SetProductOptionOverridesInput) (*bigcommerce.ProductOptionLocaleSnapshot, error)
+	RemoveProductOptionLocaleOverrides(ctx context.Context, in bigcommerce.RemoveProductOptionOverridesInput) (*bigcommerce.ProductOptionLocaleSnapshot, error)
+	GetProductCustomFieldLocaleOverrides(ctx context.Context, productID, channelID int, locale string) (*bigcommerce.ProductCustomFieldLocaleSnapshot, error)
+	SetProductCustomFieldLocaleOverrides(ctx context.Context, in bigcommerce.SetProductCustomFieldOverridesInput) (*bigcommerce.ProductCustomFieldLocaleSnapshot, error)
+	RemoveProductCustomFieldLocaleOverrides(ctx context.Context, in bigcommerce.RemoveProductCustomFieldOverridesInput) (*bigcommerce.ProductCustomFieldLocaleSnapshot, error)
+	ListTranslations(ctx context.Context, p bigcommerce.TranslationListParams) (*bigcommerce.TranslationListResult, error)
+	UpdateTranslations(ctx context.Context, in bigcommerce.UpdateTranslationsInput) error
+	DeleteTranslations(ctx context.Context, in bigcommerce.DeleteTranslationsInput) error
 }

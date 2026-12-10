@@ -89,7 +89,7 @@ func (c *CouponPromotions) RegisterTools(reg *discovery.Registry) {
 			"coupon_type ∈ SINGLE | BULK; coupon_overrides_other_promotions=true requires "+
 			"can_be_used_with_other_promotions=false (BC 422 otherwise); multiple_codes is only valid on BULK. "+
 			"The deprecated coupon_overrides_automatic_when_offering_higher_discounts is rejected — use "+
-			"coupon_overrides_other_promotions instead. Soft-warn surfaces when the store already has ≥%d ENABLED "+
+			"coupon_overrides_other_promotions instead. "+ruleShapeHelp+"Soft-warn surfaces when the store already has ≥%d ENABLED "+
 			"promotions (BC recommends < %d). After creation, codes are added separately via marketing/promotions/coupon/codes/* tools. "+
 			"R2 high-risk: preview shows the resolved payload; pass confirmed=true to execute.",
 			activePromotionsSoftWarnAt, activePromotionsSoftWarnAt,

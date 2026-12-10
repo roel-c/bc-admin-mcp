@@ -61,7 +61,7 @@ func New(cfg *config.Config, logger *slog.Logger) *server.MCPServer {
 func registerCategories(reg *discovery.Registry, b2bEnabled bool) {
 	// Category summaries appear in discover_tools responses: describe what tools
 	// exist (≤150 chars). Do not include OAuth scopes or REST API paths.
-	reg.RegisterCategory("catalog", "Product catalog: products, categories, brands, variants, and price lists")
+	reg.RegisterCategory("catalog", "Product catalog: products, categories, brands, variants, MSF channels, localization, and price lists")
 	reg.RegisterCategory("catalog/products", "Product operations: search, get, create, update, delete, and sub-resource management")
 	reg.RegisterCategory("catalog/products/channel_assignments", "MSF product↔channel catalog assignments: list, assign, and remove.")
 	reg.RegisterCategory("catalog/products/images", "Product image management: list, add by URL, delete")
@@ -79,8 +79,14 @@ func registerCategories(reg *discovery.Registry, b2bEnabled bool) {
 	reg.RegisterCategory("catalog/variants", "Global variant list/search and batch update; product-scoped CRUD stays under catalog/products/variants.")
 	reg.RegisterCategory("catalog/channels", "Sales channels and MSF catalog context: list/get/update channels, category trees per channel, and channel listings.")
 	reg.RegisterCategory("catalog/channels/listings", "Per-channel product listings: list, create, and update listing state and channel-specific copy.")
-	reg.RegisterCategory("catalog/pricelists", "Price list management: list, get, create, update, and delete.")
-	reg.RegisterCategory("catalog/pricelists/records", "Price list records for variant/SKU pricing overrides: list, upsert, and delete.")
+	reg.RegisterCategory("catalog/localization", "Channel locales, MSF product locale overrides, and catalog translations (GraphQL Admin).")
+	reg.RegisterCategory("catalog/localization/locales", "Per-channel language config: list, add, update, and delete locales.")
+	reg.RegisterCategory("catalog/localization/overrides", "MSF International Enhancements: get/set/remove product PDP overlays per channel locale.")
+	reg.RegisterCategory("catalog/localization/overrides/options", "MSF IE variant-option display name/value overlays per channel locale.")
+	reg.RegisterCategory("catalog/localization/overrides/custom_fields", "MSF IE product custom-field name/value/visibility overlays per channel locale.")
+	reg.RegisterCategory("catalog/localization/translations", "Translations Admin API: list/update/delete catalog field translations for non-default locales.")
+	reg.RegisterCategory("catalog/pricelists", "Price list management: list, get, create, update (incl. fallback layers), delete, and resolve (shopper price + source list).")
+	reg.RegisterCategory("catalog/pricelists/records", "Price list records for variant/SKU pricing overrides: list, upsert, upsert_cross_list (several lists in one call), and delete.")
 	reg.RegisterCategory("catalog/pricelists/assignments", "Price list assignments for customer-group/channel targeting: list, create_batch, upsert, delete.")
 
 	reg.RegisterCategory("orders", "Order operations: management, fulfillment shipments, payments, and refunds.")
@@ -115,10 +121,10 @@ func registerCategories(reg *discovery.Registry, b2bEnabled bool) {
 	reg.RegisterCategory("customers/shopper_profiles", "Shopper profiles (Enterprise): list/create/delete and segments-for-profile lookup.")
 
 	reg.RegisterCategory("marketing", "Marketing: automatic and coupon promotions, coupon codes, and store-wide promotion settings.")
-	reg.RegisterCategory("marketing/promotions", "Promotions engine: AUTOMATIC (cart-triggered) and COUPON (code-required) redemption types, plus store-wide promotion settings.")
+	reg.RegisterCategory("marketing/promotions", "Promotions engine: AUTOMATIC and COUPON redemption types, store-wide settings, archive/unarchive for either type, latest_task (code import progress).")
 	reg.RegisterCategory("marketing/promotions/automatic", "Automatic promotions: list/get/create/update/set_status/delete. Redemption type locked to AUTOMATIC; supports rules, actions, and conditions.")
 	reg.RegisterCategory("marketing/promotions/coupon", "Coupon promotions: list/get/create/update/set_status/delete. Redemption type locked to COUPON; validates coupon_type and BULK-only multiple_codes.")
-	reg.RegisterCategory("marketing/promotions/coupon/codes", "Coupon code management: list, create_single (R1), generate_bulk (R2, BULK promotions only), delete (R3, ≤40 ids/call).")
+	reg.RegisterCategory("marketing/promotions/coupon/codes", "Coupon codes: list, find (by string), create_single, generate_bulk, import (CSV), reschedule, delete, delete_by_code. Bulk ops need coupon_type=BULK.")
 	reg.RegisterCategory("marketing/promotions/settings", "Store-wide promotion settings: get and update global toggles for multi-coupon checkout, zero-price triggers, and discount calculation behavior.")
 
 	reg.RegisterCategory("inventory", "Inventory-domain operations: location lifecycle, item visibility/updates, backorders, and guarded absolute/relative adjustments.")
@@ -186,6 +192,16 @@ func registerTools(reg *discovery.Registry, bc *bigcommerce.Client, b2bBC *bigco
 
 	channelTools := catalog.NewChannelTools(bc)
 	channelTools.RegisterTools(reg)
+	localizationLocales := catalog.NewLocalizationLocalesTools(bc)
+	localizationLocales.RegisterTools(reg)
+	localizationOverrides := catalog.NewLocalizationOverridesTools(bc)
+	localizationOverrides.RegisterTools(reg)
+	localizationOptionOverrides := catalog.NewLocalizationOptionOverridesTools(bc)
+	localizationOptionOverrides.RegisterTools(reg)
+	localizationCustomFieldOverrides := catalog.NewLocalizationCustomFieldOverridesTools(bc)
+	localizationCustomFieldOverrides.RegisterTools(reg)
+	localizationTranslations := catalog.NewLocalizationTranslationsTools(bc)
+	localizationTranslations.RegisterTools(reg)
 	priceLists := catalog.NewPriceLists(bc)
 	priceLists.RegisterTools(reg)
 	products.RegisterImageTools(reg)
@@ -261,8 +277,11 @@ func registerTools(reg *discovery.Registry, bc *bigcommerce.Client, b2bBC *bigco
 	couponPromotions := promotions.NewCouponPromotions(bc, cache)
 	couponPromotions.RegisterTools(reg)
 
-	couponCodes := promotions.NewCouponCodes(bc)
+	couponCodes := promotions.NewCouponCodes(bc, uploadDir)
 	couponCodes.RegisterTools(reg)
+
+	promotionLifecycle := promotions.NewPromotionLifecycle(bc, cache)
+	promotionLifecycle.RegisterTools(reg)
 
 	promotionSettings := promotions.NewPromotionSettingsTools(bc, cache)
 	promotionSettings.RegisterTools(reg)

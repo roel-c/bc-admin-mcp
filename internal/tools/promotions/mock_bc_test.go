@@ -198,3 +198,104 @@ func (mr *MockBigCommercePromotionsAPIMockRecorder) UpdatePromotionSettings(ctx,
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdatePromotionSettings", reflect.TypeOf((*MockBigCommercePromotionsAPI)(nil).UpdatePromotionSettings), ctx, payload)
 }
+
+// FindCouponCodes mocks base method.
+func (m *MockBigCommercePromotionsAPI) FindCouponCodes(ctx context.Context, code string) ([]bigcommerce.CouponCode, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "FindCouponCodes", ctx, code)
+	ret0, _ := ret[0].([]bigcommerce.CouponCode)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// FindCouponCodes indicates an expected call of FindCouponCodes.
+func (mr *MockBigCommercePromotionsAPIMockRecorder) FindCouponCodes(ctx, code any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FindCouponCodes", reflect.TypeOf((*MockBigCommercePromotionsAPI)(nil).FindCouponCodes), ctx, code)
+}
+
+// DeleteCouponCodeByCode mocks base method.
+func (m *MockBigCommercePromotionsAPI) DeleteCouponCodeByCode(ctx context.Context, code string) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "DeleteCouponCodeByCode", ctx, code)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// DeleteCouponCodeByCode indicates an expected call of DeleteCouponCodeByCode.
+func (mr *MockBigCommercePromotionsAPIMockRecorder) DeleteCouponCodeByCode(ctx, code any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteCouponCodeByCode", reflect.TypeOf((*MockBigCommercePromotionsAPI)(nil).DeleteCouponCodeByCode), ctx, code)
+}
+
+// RescheduleCouponCodes mocks base method.
+func (m *MockBigCommercePromotionsAPI) RescheduleCouponCodes(ctx context.Context, promotionID int, ids []int, schedule *bigcommerce.CouponCodeSchedule) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "RescheduleCouponCodes", ctx, promotionID, ids, schedule)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// RescheduleCouponCodes indicates an expected call of RescheduleCouponCodes.
+func (mr *MockBigCommercePromotionsAPIMockRecorder) RescheduleCouponCodes(ctx, promotionID, ids, schedule any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RescheduleCouponCodes", reflect.TypeOf((*MockBigCommercePromotionsAPI)(nil).RescheduleCouponCodes), ctx, promotionID, ids, schedule)
+}
+
+// ImportCouponCodes mocks base method.
+func (m *MockBigCommercePromotionsAPI) ImportCouponCodes(ctx context.Context, promotionID int, fileName string, csv []byte) (*bigcommerce.PromotionTask, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ImportCouponCodes", ctx, promotionID, fileName, csv)
+	ret0, _ := ret[0].(*bigcommerce.PromotionTask)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ImportCouponCodes indicates an expected call of ImportCouponCodes.
+func (mr *MockBigCommercePromotionsAPIMockRecorder) ImportCouponCodes(ctx, promotionID, fileName, csv any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ImportCouponCodes", reflect.TypeOf((*MockBigCommercePromotionsAPI)(nil).ImportCouponCodes), ctx, promotionID, fileName, csv)
+}
+
+// ArchivePromotions mocks base method.
+func (m *MockBigCommercePromotionsAPI) ArchivePromotions(ctx context.Context, ids []int) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ArchivePromotions", ctx, ids)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// ArchivePromotions indicates an expected call of ArchivePromotions.
+func (mr *MockBigCommercePromotionsAPIMockRecorder) ArchivePromotions(ctx, ids any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ArchivePromotions", reflect.TypeOf((*MockBigCommercePromotionsAPI)(nil).ArchivePromotions), ctx, ids)
+}
+
+// UnarchivePromotions mocks base method.
+func (m *MockBigCommercePromotionsAPI) UnarchivePromotions(ctx context.Context, ids []int) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "UnarchivePromotions", ctx, ids)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// UnarchivePromotions indicates an expected call of UnarchivePromotions.
+func (mr *MockBigCommercePromotionsAPIMockRecorder) UnarchivePromotions(ctx, ids any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UnarchivePromotions", reflect.TypeOf((*MockBigCommercePromotionsAPI)(nil).UnarchivePromotions), ctx, ids)
+}
+
+// GetLatestPromotionTask mocks base method.
+func (m *MockBigCommercePromotionsAPI) GetLatestPromotionTask(ctx context.Context) (*bigcommerce.PromotionTask, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetLatestPromotionTask", ctx)
+	ret0, _ := ret[0].(*bigcommerce.PromotionTask)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetLatestPromotionTask indicates an expected call of GetLatestPromotionTask.
+func (mr *MockBigCommercePromotionsAPIMockRecorder) GetLatestPromotionTask(ctx any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetLatestPromotionTask", reflect.TypeOf((*MockBigCommercePromotionsAPI)(nil).GetLatestPromotionTask), ctx)
+}

@@ -99,6 +99,21 @@ func (mr *MockB2BCompanyAPIMockRecorder) AttachB2BCompanyParent(ctx, companyID, 
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "AttachB2BCompanyParent", reflect.TypeOf((*MockB2BCompanyAPI)(nil).AttachB2BCompanyParent), ctx, companyID, parentCompanyID)
 }
 
+// BulkCreateB2BAddresses mocks base method.
+func (m *MockB2BCompanyAPI) BulkCreateB2BAddresses(ctx context.Context, items []bigcommerce.B2BAddressCreate) (any, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "BulkCreateB2BAddresses", ctx, items)
+	ret0, _ := ret[0].(any)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// BulkCreateB2BAddresses indicates an expected call of BulkCreateB2BAddresses.
+func (mr *MockB2BCompanyAPIMockRecorder) BulkCreateB2BAddresses(ctx, items any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "BulkCreateB2BAddresses", reflect.TypeOf((*MockB2BCompanyAPI)(nil).BulkCreateB2BAddresses), ctx, items)
+}
+
 // BulkCreateB2BCompanies mocks base method.
 func (m *MockB2BCompanyAPI) BulkCreateB2BCompanies(ctx context.Context, payloads []bigcommerce.B2BCompanyCreate) ([]int, error) {
 	m.ctrl.T.Helper()
@@ -142,6 +157,21 @@ func (m *MockB2BCompanyAPI) BulkCreateB2BUsers(ctx context.Context, payloads []b
 func (mr *MockB2BCompanyAPIMockRecorder) BulkCreateB2BUsers(ctx, payloads any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "BulkCreateB2BUsers", reflect.TypeOf((*MockB2BCompanyAPI)(nil).BulkCreateB2BUsers), ctx, payloads)
+}
+
+// BulkUpdateB2BCompanies mocks base method.
+func (m *MockB2BCompanyAPI) BulkUpdateB2BCompanies(ctx context.Context, items []bigcommerce.B2BCompanyBulkUpdateItem) (any, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "BulkUpdateB2BCompanies", ctx, items)
+	ret0, _ := ret[0].(any)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// BulkUpdateB2BCompanies indicates an expected call of BulkUpdateB2BCompanies.
+func (mr *MockB2BCompanyAPIMockRecorder) BulkUpdateB2BCompanies(ctx, items any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "BulkUpdateB2BCompanies", reflect.TypeOf((*MockB2BCompanyAPI)(nil).BulkUpdateB2BCompanies), ctx, items)
 }
 
 // CreateB2BAddress mocks base method.
@@ -1030,6 +1060,21 @@ func (mr *MockB2BCompanyAPIMockRecorder) ListB2BOrderExtraFields(ctx, params any
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListB2BOrderExtraFields", reflect.TypeOf((*MockB2BCompanyAPI)(nil).ListB2BOrderExtraFields), ctx, params)
 }
 
+// ListB2BOrders mocks base method.
+func (m *MockB2BCompanyAPI) ListB2BOrders(ctx context.Context, p bigcommerce.B2BOrderListParams) (*bigcommerce.B2BOrderPage, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListB2BOrders", ctx, p)
+	ret0, _ := ret[0].(*bigcommerce.B2BOrderPage)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListB2BOrders indicates an expected call of ListB2BOrders.
+func (mr *MockB2BCompanyAPIMockRecorder) ListB2BOrders(ctx, p any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListB2BOrders", reflect.TypeOf((*MockB2BCompanyAPI)(nil).ListB2BOrders), ctx, p)
+}
+
 // ListB2BPaymentMethods mocks base method.
 func (m *MockB2BCompanyAPI) ListB2BPaymentMethods(ctx context.Context) ([]bigcommerce.B2BPaymentMethod, error) {
 	m.ctrl.T.Helper()
@@ -1341,6 +1386,20 @@ func (m *MockB2BCompanyAPI) SelectB2BQuoteShippingRate(ctx context.Context, quot
 func (mr *MockB2BCompanyAPIMockRecorder) SelectB2BQuoteShippingRate(ctx, quoteID, shippingMethodID, customName, customCost, hasCustomCost any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SelectB2BQuoteShippingRate", reflect.TypeOf((*MockB2BCompanyAPI)(nil).SelectB2BQuoteShippingRate), ctx, quoteID, shippingMethodID, customName, customCost, hasCustomCost)
+}
+
+// SendB2BQuoteEmail mocks base method.
+func (m *MockB2BCompanyAPI) SendB2BQuoteEmail(ctx context.Context, req bigcommerce.B2BQuoteEmail) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "SendB2BQuoteEmail", ctx, req)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// SendB2BQuoteEmail indicates an expected call of SendB2BQuoteEmail.
+func (mr *MockB2BCompanyAPIMockRecorder) SendB2BQuoteEmail(ctx, req any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SendB2BQuoteEmail", reflect.TypeOf((*MockB2BCompanyAPI)(nil).SendB2BQuoteEmail), ctx, req)
 }
 
 // SetB2BCompanyStatus mocks base method.

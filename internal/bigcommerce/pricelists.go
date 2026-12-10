@@ -3,8 +3,10 @@ package bigcommerce
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -62,6 +64,7 @@ func (c *Client) GetPriceList(ctx context.Context, priceListID int) (*PriceList,
 	if err := json.Unmarshal(body, &env); err != nil {
 		return nil, fmt.Errorf("parse price list %d response: %w", priceListID, err)
 	}
+	env.Data.normalize()
 	return &env.Data, nil
 }
 
@@ -78,6 +81,7 @@ func (c *Client) CreatePriceList(ctx context.Context, payload PriceListCreate) (
 	if err := json.Unmarshal(body, &env); err != nil {
 		return nil, fmt.Errorf("parse create price list response: %w", err)
 	}
+	env.Data.normalize()
 	return &env.Data, nil
 }
 
@@ -94,6 +98,7 @@ func (c *Client) UpdatePriceList(ctx context.Context, priceListID int, payload P
 	if err := json.Unmarshal(body, &env); err != nil {
 		return nil, fmt.Errorf("parse update price list response: %w", err)
 	}
+	env.Data.normalize()
 	return &env.Data, nil
 }
 
@@ -150,6 +155,21 @@ func (c *Client) UpsertPriceListRecords(ctx context.Context, priceListID int, re
 	}
 	if _, err := c.Put(ctx, fmt.Sprintf("pricelists/%d/records", priceListID), records); err != nil {
 		return fmt.Errorf("upsert price list records for %d: %w", priceListID, err)
+	}
+	return nil
+}
+
+// UpsertPriceListRecordsBatch upserts records across several price lists in
+// one PUT /v3/pricelists/records. Not atomic: a 422 carries per-row errors
+// keyed "<index>.<field>" plus meta.saved_records (see ParsePartialBulkFailure),
+// and the valid rows are written. BigCommerce allows one such request per
+// store at a time.
+func (c *Client) UpsertPriceListRecordsBatch(ctx context.Context, records []PriceListRecordBatchUpsert) error {
+	if len(records) == 0 {
+		return fmt.Errorf("no price list records provided")
+	}
+	if _, err := c.Put(ctx, "pricelists/records", records); err != nil {
+		return fmt.Errorf("upsert price list records across lists: %w", err)
 	}
 	return nil
 }
@@ -405,6 +425,13 @@ func usesExplicitPagination(page, limit int, before, after string) bool {
 	return page > 0 || limit > 0 || before != "" || after != ""
 }
 
+// normalize makes Layers non-nil so JSON output shows [] rather than null.
+func (p *PriceList) normalize() {
+	if p.Layers == nil {
+		p.Layers = []PriceListLayer{}
+	}
+}
+
 func decodePriceLists(raw []json.RawMessage) ([]PriceList, error) {
 	out := make([]PriceList, 0, len(raw))
 	for i, r := range raw {
@@ -412,6 +439,7 @@ func decodePriceLists(raw []json.RawMessage) ([]PriceList, error) {
 		if err := json.Unmarshal(r, &row); err != nil {
 			return nil, fmt.Errorf("unmarshal price list at index %d: %w", i, err)
 		}
+		row.normalize()
 		out = append(out, row)
 	}
 	return out, nil
@@ -439,4 +467,73 @@ func decodePriceListAssignments(raw []json.RawMessage) ([]PriceListAssignment, e
 		out = append(out, row)
 	}
 	return out, nil
+}
+
+// BulkRowError is one failed row from a bulk write. Index is the row's
+// 0-based position in the request payload, or -1 when BigCommerce did not
+// attach one.
+type BulkRowError struct {
+	Index   int
+	Field   string
+	Message string
+}
+
+// PartialBulkFailure describes a bulk write that failed on some rows. BigCommerce
+// does not roll these back: SavedRecords rows were written before the failure
+// (-1 when the response did not say).
+type PartialBulkFailure struct {
+	SavedRecords int
+	RowErrors    []BulkRowError
+}
+
+// ParsePartialBulkFailure extracts per-row errors and meta.saved_records from a
+// failed bulk response, e.g. a 422 from PUT /v3/pricelists/{id}/records:
+//
+//	{"title":"Bulk operation has failed",
+//	 "errors":{"1.variant_id":"The variant with id `9` does not exist."},
+//	 "meta":{"saved_records":2}}
+//
+// It reports ok=false for errors that carry neither.
+func ParsePartialBulkFailure(err error) (*PartialBulkFailure, bool) {
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || len(apiErr.Body) == 0 {
+		return nil, false
+	}
+	var body struct {
+		Errors map[string]any `json:"errors"`
+		Meta   struct {
+			SavedRecords *int `json:"saved_records"`
+		} `json:"meta"`
+	}
+	if json.Unmarshal(apiErr.Body, &body) != nil {
+		return nil, false
+	}
+
+	out := &PartialBulkFailure{SavedRecords: -1}
+	if body.Meta.SavedRecords != nil {
+		out.SavedRecords = *body.Meta.SavedRecords
+	}
+	for key, raw := range body.Errors {
+		msg, _ := raw.(string)
+		if msg == "" {
+			continue
+		}
+		row := BulkRowError{Index: -1, Field: key, Message: msg}
+		if head, field, found := strings.Cut(key, "."); found {
+			if idx, convErr := strconv.Atoi(head); convErr == nil {
+				row.Index, row.Field = idx, field
+			}
+		}
+		out.RowErrors = append(out.RowErrors, row)
+	}
+	sort.Slice(out.RowErrors, func(i, j int) bool {
+		if out.RowErrors[i].Index != out.RowErrors[j].Index {
+			return out.RowErrors[i].Index < out.RowErrors[j].Index
+		}
+		return out.RowErrors[i].Field < out.RowErrors[j].Field
+	})
+	if out.SavedRecords < 0 && len(out.RowErrors) == 0 {
+		return nil, false
+	}
+	return out, true
 }
