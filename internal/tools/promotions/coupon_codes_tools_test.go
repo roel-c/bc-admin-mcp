@@ -33,7 +33,7 @@ func (s *CouponCodesSuite) SetupTest() {
 	s.registry.RegisterCategory("marketing/promotions/coupon", "coupon")
 	s.registry.RegisterCategory("marketing/promotions/coupon/codes", "codes")
 
-	promotions.NewCouponCodes(s.mockBC).RegisterTools(s.registry)
+	promotions.NewCouponCodes(s.mockBC, "").RegisterTools(s.registry)
 }
 
 func (s *CouponCodesSuite) TearDownTest() {

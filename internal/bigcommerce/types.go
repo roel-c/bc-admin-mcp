@@ -112,6 +112,24 @@ func fieldErrorStrings(raw json.RawMessage) []string {
 	if len(raw) == 0 || string(raw) == "null" || string(raw) == "{}" {
 		return nil
 	}
+	// Some V3 endpoints (e.g. /promotions/{id}/reschedulecodes) send errors
+	// as an array of {status, title, detail} objects.
+	var arr []struct {
+		Title   string `json:"title"`
+		Detail  string `json:"detail"`
+		Message string `json:"message"`
+	}
+	if json.Unmarshal(raw, &arr) == nil {
+		var out []string
+		for _, e := range arr {
+			for _, s := range []string{e.Title, e.Detail, e.Message} {
+				if s != "" && !contains(out, s) {
+					out = append(out, s)
+				}
+			}
+		}
+		return out
+	}
 	var m map[string]any
 	if json.Unmarshal(raw, &m) != nil || len(m) == 0 {
 		return nil
@@ -1718,29 +1736,32 @@ const (
 // /v3/promotions/{id}. Rules / Notifications / Customer / ShippingAddress /
 // Schedule / Channels stay raw because they are polymorphic.
 type Promotion struct {
-	ID                             int             `json:"id,omitempty"`
-	Name                           string          `json:"name,omitempty"`
-	DisplayName                    string          `json:"display_name,omitempty"`
-	RedemptionType                 string          `json:"redemption_type,omitempty"`
-	Status                         string          `json:"status,omitempty"`
-	StartDate                      string          `json:"start_date,omitempty"`
-	EndDate                        string          `json:"end_date,omitempty"`
-	CurrencyCode                   string          `json:"currency_code,omitempty"`
-	MaxUses                        *int            `json:"max_uses,omitempty"`
-	CurrentUses                    int             `json:"current_uses,omitempty"`
-	Stop                           *bool           `json:"stop,omitempty"`
-	CanBeUsedWithOtherPromotions   *bool           `json:"can_be_used_with_other_promotions,omitempty"`
-	CouponOverridesOtherPromotions *bool           `json:"coupon_overrides_other_promotions,omitempty"`
-	CouponType                     string          `json:"coupon_type,omitempty"`
-	CreatedFrom                    string          `json:"created_from,omitempty"`
-	Customer                       json.RawMessage `json:"customer,omitempty"`
-	Rules                          json.RawMessage `json:"rules,omitempty"`
-	Notifications                  json.RawMessage `json:"notifications,omitempty"`
-	ShippingAddress                json.RawMessage `json:"shipping_address,omitempty"`
-	Schedule                       json.RawMessage `json:"schedule,omitempty"`
-	Channels                       json.RawMessage `json:"channels,omitempty"`
-	Codes                          json.RawMessage `json:"codes,omitempty"`
-	MultipleCodes                  json.RawMessage `json:"multiple_codes,omitempty"`
+	ID                             int    `json:"id,omitempty"`
+	Name                           string `json:"name,omitempty"`
+	DisplayName                    string `json:"display_name,omitempty"`
+	RedemptionType                 string `json:"redemption_type,omitempty"`
+	Status                         string `json:"status,omitempty"`
+	StartDate                      string `json:"start_date,omitempty"`
+	EndDate                        string `json:"end_date,omitempty"`
+	CurrencyCode                   string `json:"currency_code,omitempty"`
+	MaxUses                        *int   `json:"max_uses,omitempty"`
+	CurrentUses                    int    `json:"current_uses,omitempty"`
+	Stop                           *bool  `json:"stop,omitempty"`
+	CanBeUsedWithOtherPromotions   *bool  `json:"can_be_used_with_other_promotions,omitempty"`
+	CouponOverridesOtherPromotions *bool  `json:"coupon_overrides_other_promotions,omitempty"`
+	CouponType                     string `json:"coupon_type,omitempty"`
+	CreatedFrom                    string `json:"created_from,omitempty"`
+	// IsArchived is set by BigCommerce (POST /promotions/archive); it is
+	// read-only and stripped from update payloads.
+	IsArchived      *bool           `json:"is_archived,omitempty"`
+	Customer        json.RawMessage `json:"customer,omitempty"`
+	Rules           json.RawMessage `json:"rules,omitempty"`
+	Notifications   json.RawMessage `json:"notifications,omitempty"`
+	ShippingAddress json.RawMessage `json:"shipping_address,omitempty"`
+	Schedule        json.RawMessage `json:"schedule,omitempty"`
+	Channels        json.RawMessage `json:"channels,omitempty"`
+	Codes           json.RawMessage `json:"codes,omitempty"`
+	MultipleCodes   json.RawMessage `json:"multiple_codes,omitempty"`
 }
 
 // PromotionListParams encodes the documented filter / sort / paging knobs on
@@ -1755,6 +1776,7 @@ type PromotionListParams struct {
 	RedemptionType string // "automatic" | "coupon"
 	Status         string // ENABLED | DISABLED | INVALID
 	Channels       []int  // filter to promotions targeting these channel IDs
+	IsFeatured     *bool  // featured-promotion filter (AUTOMATIC only); nil = no filter
 	Sort           string // id | name | priority | start_date
 	Direction      string // asc | desc
 	Page           int
@@ -1811,9 +1833,12 @@ type CouponCodeCreate struct {
 // CouponCodeListParams encodes the cursor-paginated GET filters/options for
 // /v3/promotions/{id}/codes.
 type CouponCodeListParams struct {
-	Before string // cursor for previous page
-	After  string // cursor for next page
-	Limit  int    // page size (BigCommerce default applies when 0)
+	Before        string // cursor for previous page
+	After         string // cursor for next page
+	Limit         int    // page size (BigCommerce default applies when 0)
+	Code          string // exact code filter
+	ValidFromMin  int64  // valid_from:min, Unix seconds; codes with a custom valid_from on or after this
+	ValidUntilMax int64  // valid_until:max, Unix seconds; codes with a custom valid_until on or before this
 }
 
 // CouponCodeListResponse wraps a single page of codes plus the cursor meta
@@ -1845,6 +1870,45 @@ type CodeGenRequest struct {
 	MaxUses            *int                `json:"max_uses,omitempty"`
 	MaxUsesPerCustomer *int                `json:"max_uses_per_customer,omitempty"`
 	Schedule           *CouponCodeSchedule `json:"schedule,omitempty"`
+}
+
+// RescheduleCouponCodesRequest is the PUT body for
+// /v3/promotions/{id}/reschedulecodes. Schedule has no omitempty on purpose:
+// a nil Schedule is sent as null, which resets the codes to inherit the
+// promotion's schedule.
+type RescheduleCouponCodesRequest struct {
+	IDs      []int               `json:"ids"`
+	Schedule *CouponCodeSchedule `json:"schedule"`
+}
+
+// PromotionTask tracks a long-running promotions operation, today only a
+// coupon code CSV import. A store has one task at a time; a new import
+// replaces it, and a task expires 7 days after creation.
+type PromotionTask struct {
+	PromotionID   int                  `json:"promotion_id"`
+	Status        string               `json:"status"` // queued | processing | completed | failed
+	Import        *PromotionTaskImport `json:"import,omitempty"`
+	CreatedAt     string               `json:"created_at,omitempty"`
+	FinishedAt    *string              `json:"finished_at"`
+	FailureReason *string              `json:"failure_reason"`
+}
+
+// PromotionTaskImport is the progress of a coupon code import.
+type PromotionTaskImport struct {
+	CodesTotal     int                         `json:"codes_total"`
+	CodesCreated   int                         `json:"codes_created"`
+	CodesFailed    int                         `json:"codes_failed"`
+	FailureDetails []PromotionTaskImportDetail `json:"failure_details"`
+}
+
+// PromotionTaskImportDetail is one failure_details entry. BigCommerce sends
+// one of two shapes: duplicates ({message, codes}) or rows abandoned after
+// repeated failures ({message, first_occurrence_row, count}).
+type PromotionTaskImportDetail struct {
+	Message            string   `json:"message"`
+	Codes              []string `json:"codes,omitempty"`
+	FirstOccurrenceRow int      `json:"first_occurrence_row,omitempty"`
+	Count              int      `json:"count,omitempty"`
 }
 
 // ---------------------------------------------------------------------------
