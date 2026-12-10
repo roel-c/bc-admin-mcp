@@ -53,7 +53,7 @@ This server solves all three through progressive disclosure, use-case-driven too
 │                      AI Host (Cursor / Claude / Copilot)           │
 │                                                                     │
 │   The LLM sees exactly 2 tools:                                    │
-│   • discover_tools(path) — navigate the tool hierarchy             │
+│   • discover_tools(path, query?) — navigate or search hierarchy    │
 │   • execute_tool(tool_path, arguments) — invoke any tool           │
 └────────────────────────┬────────────────────────────────────────────┘
                          │ JSON-RPC 2.0 (stdio / Streamable HTTP / SSE)
@@ -65,41 +65,36 @@ This server solves all three through progressive disclosure, use-case-driven too
 │  │   Discovery      │  │  Tier        │  │   Logging             │  │
 │  │   Registry       │  │  Enforcer    │  │   Middleware           │  │
 │  │                  │  │  (R0-R4)     │  │   (slog/JSON)         │  │
-│  │  Categories:     │  │              │  │                       │  │
+│  │  Always-on:      │  │              │  │                       │  │
 │  │  catalog/        │  │  R0: pass    │  │  Every tool call:     │  │
-│  │  customers/      │  │  R1: preview │  │  • tool name          │  │
-│  │  marketing/      │  │  R2: confirm │  │  • duration_ms        │  │
-│  │  (+ roadmap      │  │  R3: per-ID  │  │  • success/error      │  │
-│  │   roots omitted) │  │  R4: block   │  │                       │  │
-│  │                  │  │  R4: block   │  │                       │  │
-│  │                  │  └──────────────┘  └───────────────────────┘  │
-│  │                  │                                               │
-│  │                  │  ┌──────────────────────────────────────────┐  │
-│  │  Tools:          │  │   Session Cache (TTL-based)              │  │
-│  │  Domain tool     │  │                                          │  │
-│  │  leaves (reg.)   │  │  Per-session, keyed by operation:        │  │
-│  └─────────────────┘  │  • product_update → [Product...]         │  │
-│                        │  • 60s default TTL, evictable             │  │
+│  │  orders/         │  │  R1: preview │  │  • tool name          │  │
+│  │  customers/      │  │  R2: confirm │  │  • duration_ms        │  │
+│  │  marketing/      │  │  R3: per-ID  │  │  • success/error      │  │
+│  │  inventory/      │  │  R4: block   │  │                       │  │
+│  │  storefront/     │  │              │  │                       │  │
+│  │  webhooks/       │  └──────────────┘  └───────────────────────┘  │
+│  │  carts/          │                                               │
+│  │  + b2b/ (gated)  │  ┌──────────────────────────────────────────┐  │
+│  │                  │  │   Session Cache (TTL-based)              │  │
+│  │  Tools:          │  │                                          │  │
+│  │  Domain leaves   │  │  Per-session, keyed by operation:        │  │
+│  │  (self-register) │  │  • preview snapshots → apply on confirm  │  │
+│  └─────────────────┘  │  • 60s default TTL, evictable             │  │
 │                        └──────────────────────────────────────────┘  │
 │                                                                     │
 │  ┌──────────────────────────────────────────────────────────────┐   │
 │  │                Tool Handlers (internal/tools/*)               │   │
 │  │                                                               │   │
-│  │  catalog/products:                                            │   │
-│  │  • search — R0, server-side pagination, lightweight response  │   │
-│  │  • get — R0, includes variant pricing detection               │   │
-│  │  • update — R1, unified field update, preview→confirm         │   │
-│  │  • create — R1, all writable fields, preview→confirm          │   │
-│  │  • delete — R3, requires confirmation, irreversible           │   │
-│  │  • product metafields — R0/R1, bulk up to 50 products; shared execution │   │
-│  │                                                               │   │
-│  │  catalog/categories:                                          │   │
-│  │  • list — R0, declarative filters, list_all mode              │   │
-│  │  • get — R0                                                   │   │
-│  │  • create — R1, parent_name resolution, preview→confirm       │   │
-│  │  • bulk_update — R1, preview→confirm, SEO + visibility fields │   │
-│  │  • delete — R3, child safeguard + include_children gate       │   │
-│  │  • bulk_delete — R3, child safeguard + include_children gate  │   │
+│  │  catalog/   — products, categories, brands, variants, MSF,    │   │
+│  │               localization (GraphQL), price lists             │   │
+│  │  orders/    — management, shipments, payments, refunds        │   │
+│  │  customers/ — records, groups, segments, settings, consent    │   │
+│  │  marketing/ — automatic + coupon promotions and settings      │   │
+│  │  inventory/ — locations, items, backorders, adjustments       │   │
+│  │  storefront/— Script Manager scripts                          │   │
+│  │  webhooks/  — hook registrations + delivery events            │   │
+│  │  carts/     — cart lifecycle + checkout → order               │   │
+│  │  b2b/       — companies → quotes/invoices/payments (gated)    │   │
 │  └──────────────────────────────────────────────────────────────┘   │
 │                         │                                           │
 └─────────────────────────┼───────────────────────────────────────────┘
@@ -114,7 +109,7 @@ This server solves all three through progressive disclosure, use-case-driven too
 │  • 0.5s inter-chunk delay for batch writes                         │
 │  • Sequential writes by default (configurable)                     │
 │  • Connection pooling (20 idle connections)                        │
-│  • V2 and V3 URL routing                                           │
+│  • V2 and V3 URL routing (+ B2B Edition client when enabled)       │
 │                                                                     │
 │  Batch operations: 10 products/PUT, 10 variants/PUT               │
 │  Pagination: auto-follows offset pages at limit=250               │
@@ -123,7 +118,7 @@ This server solves all three through progressive disclosure, use-case-driven too
                 ┌─────────▼─────────┐
                 │  BigCommerce REST  │
                 │  Management API    │
-                │  V2 + V3           │
+                │  V2 + V3 (+ B2B)   │
                 └────────────────────┘
 ```
 
@@ -186,9 +181,9 @@ This server solves all three through progressive disclosure, use-case-driven too
 
 **How it works:**
 
-The `discover_tools(path)` meta-tool navigates a hierarchical category tree. Calling it with an empty path returns the always-on roots (**`catalog`**, **`orders`**, **`customers`**, **`marketing`**, **`inventory`**, **`storefront`**, **`webhooks`**, **`carts`**), plus **`b2b`** when B2B Edition is enabled. Planned domains (e.g. `store/`) remain in the expansion roadmap and are **not** registered until tools exist (avoids empty `discover_tools` leaves). Drilling into a root (for example `"catalog"`) returns subcategories; drilling into e.g. `"catalog/products"` reveals tools and deeper categories.
+The `discover_tools(path, query?)` meta-tool navigates a hierarchical category tree. Calling it with an empty path returns the always-on roots (**`catalog`**, **`orders`**, **`customers`**, **`marketing`**, **`inventory`**, **`storefront`**, **`webhooks`**, **`carts`**), plus **`b2b`** when B2B Edition is enabled. Planned domains (e.g. `store/`) remain in the expansion roadmap and are **not** registered until tools exist (avoids empty `discover_tools` leaves). Drilling into a root (for example `"catalog"`) returns subcategories; drilling into e.g. `"catalog/products"` reveals tools and deeper categories. Passing a **tool path** returns that tool’s stub (deep-link). Passing **`query`** searches path segments and summaries (optional `path` scopes the search to a category). Unknown paths return **did-you-mean** suggestions instead of a bare miss.
 
-The `execute_tool(tool_path, arguments)` meta-tool invokes any tool by its full path. The full tool schema (parameters, types, descriptions) is never sent to the LLM — it lives server-side and is resolved when the tool is executed.
+The `execute_tool(tool_path, arguments)` meta-tool invokes any tool by its full path. Known playbook paths may be executed directly without rediscovering from root. The full tool schema (parameters, types, descriptions) is never sent to the LLM — it lives server-side and is resolved when the tool is executed.
 
 **Token impact (verified estimates):**
 - System prompt: ~600 tokens (2 meta-tool schemas)
@@ -198,7 +193,7 @@ The `execute_tool(tool_path, arguments)` meta-tool invokes any tool by its full 
 
 **Accuracy impact**: Anthropic's benchmarks show Opus 4 accuracy improving from 49% to 74% with lazy loading; Opus 4.5 from 79.5% to 88.1%. Fewer tools in view means better tool selection.
 
-**Implementation**: `internal/discovery/registry.go` — The `Registry` struct holds both `categories` (navigation nodes) and `tools` (leaf nodes with handlers). Categories are registered in `internal/server/server.go`; tools self-register via their domain package's `RegisterTools(reg)` method.
+**Implementation**: `internal/discovery/registry.go` + `search.go` — The `Registry` struct holds both `categories` (navigation nodes) and `tools` (leaf nodes with handlers). Categories are registered in `internal/server/server.go`; tools self-register via their domain package's `RegisterTools(reg)` method. Search / suggestions live in `Search` and `suggestPaths`.
 
 ---
 
@@ -373,7 +368,8 @@ The auth middleware layer (`internal/middleware/`) is designed to be pluggable:
 | `cmd/server/main.go` | ~65 | Entry point: config load, server wire, transport start, auth middleware |
 | `internal/config/config.go` | ~160 | Environment-based config with comprehensive validation |
 | `internal/server/server.go` | ~280 | MCP server wiring, category registration (all domains incl. full B2B subtree), tool registration |
-| `internal/discovery/registry.go` | ~310 | Progressive disclosure: hierarchy, meta-tools, registration-time validation |
+| `internal/discovery/registry.go` | ~360 | Progressive disclosure: hierarchy, meta-tools, registration-time validation, tool-path deep-link, did-you-mean on miss |
+| `internal/discovery/search.go` | ~180 | `Search` / `suggestPaths` for `discover_tools` query and suggestion ranking |
 | `internal/middleware/tiers.go` | ~80 | R0-R4 tier enforcement, `IsConfirmed` check, `CheckConfirmation` utility |
 | `internal/middleware/logging.go` | ~50 | Structured slog middleware wrapping all tool calls |
 | `internal/middleware/auth.go` | ~40 | Bearer token HTTP middleware with constant-time comparison |
@@ -384,6 +380,8 @@ The auth middleware layer (`internal/middleware/`) is designed to be pluggable:
 | `internal/bigcommerce/channels.go` | ~95 | `ListStoreChannels`, `GetStoreChannel`, `UpdateStoreChannel` — GET/PUT /v3/channels (Management API); `StoreChannelUpdate` type |
 | `internal/bigcommerce/webhooks.go` | ~130 | `ListWebhooks`, `GetWebhook`, `GetWebhookEvents`, `CreateWebhook`, `UpdateWebhook`, `DeleteWebhook` — full CRUD for GET/POST/PUT/DELETE /v3/hooks; `Webhook`, `WebhookEvent`, `WebhookCreate`, `WebhookUpdate` types |
 | `internal/bigcommerce/carts.go` | ~330 | Cart client: create/get/update/delete, item add/update/remove, redirect URLs, cart metafields; `Cart`, `CartCreate`, `CartUpdate`, line-item types |
+| `internal/bigcommerce/pricelists.go` | ~520 | Price list, record and assignment client methods; `ParsePartialBulkFailure` for non-atomic records PUT 422s |
+| `internal/bigcommerce/pricing.go` | ~80 | `GetPricingProducts` — POST /v3/pricing/products (≤ 25 items) |
 | `internal/bigcommerce/checkouts.go` | ~220 | Checkout client: get, coupon apply/remove, billing address set/update, consignment add/update, convert-to-order; `Checkout`, `CheckoutAddressInput`, consignment types |
 | `internal/bigcommerce/b2b_client.go` | ~370 | `B2BClient` for api-b2b.bigcommerce.com (unified `X-Auth-Token` + `X-Store-Hash`); throttle, retry, offset pagination; `b2bUnmarshalSingle`/`b2bUnmarshalList` envelope helpers; `B2BPostMultipart` for file uploads |
 | `internal/bigcommerce/b2b_companies.go` | ~610 | B2B company/user/address/attachment types and CRUD methods, extra-field configs, catalog assignment (Phase B1) |
@@ -423,7 +421,7 @@ The auth middleware layer (`internal/middleware/`) is designed to be pluggable:
 | `internal/tools/catalog/products_options.go` | ~300 | Product options handlers (list/create/update/delete) |
 | `internal/tools/catalog/products_modifiers.go` | ~230 | Product modifier handlers |
 | `internal/tools/catalog/products_images.go` | ~210 | Product image handlers (list/add by URL/delete) |
-| `internal/tools/catalog/products_custom_fields.go` | ~225 | Product custom field handlers |
+| `internal/tools/catalog/products_custom_fields.go` | ~350 | Product custom field handlers (list/set/create/delete + bulk_set ≤20) |
 | `internal/tools/catalog/product_resolve.go` | ~150 | `FetchProductsForWrite`: resolve products by IDs, exact SKU, or exact name |
 | `internal/tools/catalog/categories.go` | ~1,285 | Category tool handlers: list (with `list_all` and optional `channel_id`), get, create (with `parent_name` resolution and MSF `channel_id` / `tree_id`), bulk_update, delete, bulk_delete |
 | `internal/tools/catalog/categories_seo_audit.go` | ~85 | SEO audit scan for missing page_title, meta_description, search_keywords |
@@ -434,8 +432,8 @@ The auth middleware layer (`internal/middleware/`) is designed to be pluggable:
 | `internal/tools/catalog/categories_assignments.go` | ~180 | Additive `assign_categories` and filter-based `unassign_categories` (R2) with caps (`product_ids ≤ 100`, `category_ids ≤ 50`, pairs ≤ 500) |
 | `internal/tools/catalog/brands.go` | ~495 | Brand list/get/create/update (preview→confirm on writes) |
 | `internal/tools/catalog/brands_metafields.go` | ~325 | Brand metafield list, set (upsert), delete (shared `metafield_*` core) |
-| `internal/tools/catalog/variants_global.go` | ~285 | Global variant list + batch update MCP handlers (`catalog/variants/list`, `bulk_update`) |
-| `internal/tools/catalog/channel_tools.go` | ~290 | `catalog/channels/list`, `catalog/channels/get`, `catalog/channels/update` (R2 preview→confirm), `catalog/channels/category_trees`; delegates listing tools; `validChannelStatuses` |
+| `internal/tools/catalog/variants_global.go` | ~330 | Global variant list + batch update MCP handlers (`catalog/variants/list`, `bulk_update`) |
+| `internal/tools/catalog/channel_tools.go` | ~320 | `catalog/channels/list` (+ `active_only`), `get`, `update` (R2 preview→confirm), `category_trees`; delegates listing tools; `validChannelStatuses` |
 | `internal/tools/webhooks/webhook_tools.go` | ~310 | `webhooks/list|get|events` (R0), `webhooks/create|update` (R1 preview→confirm), `webhooks/delete` (R3); `parseHeadersJSON` helper; HTTPS destination validation |
 | `internal/tools/webhooks/interfaces.go` | ~25 | `WebhooksAPI` consumer-side interface + compile-time check |
 | `internal/tools/carts/cart_tools.go` | ~510 | `carts/cart/*` handlers: create, get, update, delete, item add/update/remove, checkout_url |
@@ -446,7 +444,8 @@ The auth middleware layer (`internal/middleware/`) is designed to be pluggable:
 | `internal/tools/b2b/role_tools.go` | ~400 | `b2b/companies/roles/**` and `b2b/companies/permissions/**` handlers |
 | `internal/tools/b2b/hierarchy_tools.go` | ~165 | `b2b/companies/hierarchy/**` handlers |
 | `internal/tools/b2b/channel_order_tools.go` | ~245 | `b2b/channels/**` and `b2b/orders/**` handlers |
-| `internal/tools/b2b/quote_tools.go` | ~495 | `b2b/quotes/**` handlers including the `shipping/*` sub-tree |
+| `internal/tools/b2b/quote_tools.go` | ~700 | `b2b/quotes/**` handlers including the `shipping/*` sub-tree; `parseQuoteJSONBody` money rounding + currency string→object expand + productList total align |
+| `internal/tools/b2b/quote_convert_tools.go` | ~530 | `b2b/quotes/convert_to_order` — batch quote→checkout→order→assign (≤10; prefer ≤3–5) |
 | `internal/tools/b2b/invoice_tools.go` | ~580 | `b2b/invoices/**` and `b2b/receipts/**` handlers; `create_from_order` resolves the BC order ID to B2B Edition's internal order ID via `GetB2BOrder` before calling the invoice endpoint |
 | `internal/tools/b2b/payment_tools.go` | ~310 | `b2b/payments/**` and `b2b/companies/payments\|credit\|payment_terms/**` handlers |
 | `internal/tools/b2b/payment_record_tools.go` | ~380 | `b2b/payment_records/**` handlers |
@@ -456,7 +455,11 @@ The auth middleware layer (`internal/middleware/`) is designed to be pluggable:
 | `internal/tools/b2b/interfaces.go` | ~150 | `B2BCompanyAPI` consumer-side interface (all Phase A/B methods) + compile-time check |
 | `internal/tools/shared/` | ~40 | Shared `ToolError` / `ToolJSON` response builders used across newer domains |
 | `internal/tools/catalog/channel_listings_tools.go` | ~370 | `catalog/channels/listings/list`, `create`, `update` (GET/POST/PUT listings) |
-| `internal/tools/catalog/pricelists_tools.go` | ~1,080 | `catalog/pricelists/*`, `catalog/pricelists/records/*`, `catalog/pricelists/assignments/*` handlers (preview→confirm for R1+) |
+| `internal/tools/catalog/pricelists_tools.go` | ~1,220 | `catalog/pricelists/*`, `catalog/pricelists/records/*`, `catalog/pricelists/assignments/*` handlers (preview→confirm for R1+) |
+| `internal/tools/catalog/pricelists_layers.go` | ~190 | Layer parsing/validation, layer descriptions and inactive/nested warnings, "used as a layer by" scan |
+| `internal/tools/catalog/pricelists_records.go` | ~120 | Records upsert partial-failure result (bounded `failed[]`, shared by per-list and cross-list upserts) and selector alias lookup |
+| `internal/tools/catalog/pricelists_records_batch.go` | ~200 | `catalog/pricelists/records/upsert_cross_list`: cross-list `PUT /v3/pricelists/records` with per-list preview |
+| `internal/tools/catalog/pricelists_resolve.go` | ~430 | `catalog/pricelists/resolve`: Pricing API call plus assignment/layer candidate attribution |
 | `internal/tools/catalog/metafield_shared.go` | ~370 | Shared catalog metafields: `MetafieldResourceOps`, list/upsert/delete MCP helpers, `metafieldUpsertExecute` (single execution path for confirmed tool + bulk upserts), `metafieldResolveIDByNamespaceKey`, product/variant/category/brand op factories |
 | `internal/tools/catalog/metafield_shared.go`/`metafield_permissions.go` | ~40 | Shared metafield permission-set defaults and validation |
 | `internal/tools/catalog/list_filter_helpers.go` | ~45 | Shared list/search helpers: `list_all`, BC filter vs data-param detection |
@@ -470,7 +473,7 @@ The auth middleware layer (`internal/middleware/`) is designed to be pluggable:
 | `internal/middleware/tiers_test.go` | ~110 | Tier enforcement and IsConfirmed |
 | `internal/config/config_test.go` | ~170 | Config validation |
 | `internal/discovery/registry_test.go` | ~185 | Registry confirmed-param validation, tool discovery |
-| `internal/discovery/metatool_test.go` | ~235 | `discover_tools` / `execute_tool` meta-tool flows |
+| `internal/discovery/metatool_test.go` | ~280 | `discover_tools` / `execute_tool` meta-tool flows (incl. query search, deep-link, suggestions) |
 | `internal/server/registration_audit_test.go` | ~645 | Locks discovery shape: eight always-on roots (`catalog`, `orders`, `customers`, `marketing`, `inventory`, `storefront`, `webhooks`, `carts`); every active category has children; every tool's parent path exists; R1+ tools expose `confirmed`; BFS reachability; pricelist, orders, inventory, **carts/checkout**, storefront/webhooks subtrees; **b2b/ gating** (hidden when disabled, full subtree when enabled); and `TestFullRegistration{Category,Tool}SummaryLength` enforce ≤150 chars on every summary to prevent discovery token bloat |
 | `docs/SECURITY.md` | — | Security review findings, threat model, and remediation details |
 | `.gitignore` | — | Prevents `.env` and binaries from being committed |
@@ -513,9 +516,9 @@ catalog/                    — Product catalog: products, categories, brands, v
     catalog/products/channel_assignments/ — MSF catalog: list, assign, remove product↔channel
     catalog/products/images/         — Product image management: list, add by URL, delete
     catalog/products/options/        — Product option CRUD: list, create, update, delete
-    catalog/products/variants/       — Product variant CRUD: list, create, update, delete
+    catalog/products/variants/       — Product variant CRUD: list, create, create_batch, update, delete
     catalog/products/variants/metafields/ — Variant metafield CRUD: list, set, delete; bulk by product or by product list + scope
-    catalog/products/custom_fields/  — Product custom field management: list, set, delete
+    catalog/products/custom_fields/  — Product custom field management: list, set, bulk_set, delete
     catalog/products/modifiers/      — Product modifier management: list, create, delete
     catalog/products/metafields/     — Product metafield CRUD: list, set, delete, bulk_set, bulk_delete
   catalog/categories/       — Category operations: list, get, create, update, SEO, metafields
@@ -526,8 +529,8 @@ catalog/                    — Product catalog: products, categories, brands, v
   catalog/variants/         — Global variant list (GET) and batch update (PUT); product CRUD under catalog/products/variants
   catalog/channels/         — Management GET/PUT /v3/channels (storefront IDs, MSF awareness, name/status updates)
     catalog/channels/listings/ — Channel product listings: list, create (POST), update (PUT)
-  catalog/pricelists/       — Price list CRUD
-    catalog/pricelists/records/ — Price record list/upsert/delete for one price list
+  catalog/pricelists/       — Price list CRUD, incl. cascading `layers` (fallback lists, max 5); `resolve` = Pricing API price + source attribution
+    catalog/pricelists/records/ — Price record list/upsert/delete for one price list; upsert_cross_list for rows across lists
     catalog/pricelists/assignments/ — Assignment list/create_batch/upsert/delete
 customers/                  — Customer-domain operations: records, groups, attributes, settings, consent, segmentation
   customers/groups/         — V2 customer groups CRUD
@@ -562,7 +565,7 @@ carts/                      — Server-side cart + checkout lifecycle via /v3/ca
     carts/cart/items/       — Cart item management: add, update, remove
     carts/cart/metafields/  — Cart metafield CRUD: list, set, delete
   carts/checkout/           — Checkout: get, coupon apply/remove, billing address, consignments, convert to order
-b2b/                        — (Gated by BC_B2B_ENABLED) B2B Edition via api-b2b.bigcommerce.com
+b2b/                        — (Gated by BC_B2B_ENABLED) B2B Edition: companies/users, quotes, invoices/receipts, payments, shopping lists, and more
   b2b/companies/            — Company account CRUD + status lifecycle, extra fields, catalog assignment
     b2b/companies/users/    — Buyer portal user CRUD (admin/senior/junior roles)
     b2b/companies/addresses/ — Company billing/shipping address CRUD
@@ -576,9 +579,9 @@ b2b/                        — (Gated by BC_B2B_ENABLED) B2B Edition via api-b2
     b2b/companies/super_admins/ — Company-perspective Super Admin assignments: list/update
   b2b/channels/             — Storefront channels as seen by B2B Edition: list, get
   b2b/orders/               — B2B order metadata: get/update, assign/reassign to companies, extra fields
-  b2b/quotes/               — Sales quote lifecycle: list/get/create/update/delete/checkout/assign_to_order/pdf_export/extra_fields
+  b2b/quotes/               — Sales quote lifecycle: list/get/create/update/delete/checkout/convert_to_order/assign_to_order/pdf_export/extra_fields
     b2b/quotes/shipping/    — Quote shipping rates: list/select/remove/custom_methods
-  b2b/invoices/             — Invoices (distinct /ip base URL): list/get/download_pdf/extra_fields/create/create_from_order/update/delete
+  b2b/invoices/             — Invoices (distinct /ip base URL): list/get/download_pdf/extra_fields/create/create_from_order/create_from_orders/update/delete
   b2b/receipts/             — Payment receipts (same /ip base): list/get/delete
     b2b/receipts/lines/     — Receipt line items: list_all/list_for_receipt/get/delete
   b2b/payment_records/      — Payments logged against invoices (same /ip base): reads + offline create/update/operations/processing_status/delete
@@ -650,7 +653,7 @@ b2b/                        — (Gated by BC_B2B_ENABLED) B2B Edition via api-b2
 
 8. **Hardcoded base URL**: `https://api.bigcommerce.com/stores` is correct for all current BigCommerce environments. Sandbox stores use the same base URL with a different store hash.
 
-9. **No GraphQL support**: The BC API reference notes that GraphQL Admin API is expanding and may replace some multi-REST-call patterns. This is deferred until specific use cases require it.
+9. **Typed GraphQL Admin only (localization)**: Catalog localization tools (`catalog/localization/*`) use fixed GraphQL Admin queries/mutations via `Client.DoGraphQL`. There is **no** raw GraphQL passthrough tool — agents pass numeric IDs and field maps; the server builds global IDs and documents. Broader GraphQL Admin coverage remains deferred until a use case requires it.
 
 10. **`Client.Close()` lifecycle**: The client uses `time.NewTicker` for throttling; `Close()` stops the ticker. Long-lived deployments should ensure shutdown paths call `Close()` when client instances are retired (today the process exits with the server, so impact is low).
 
@@ -855,13 +858,17 @@ Pick any R1 tool (e.g. `catalog/categories/bulk_update`):
 
 For a broader, real-data pass beyond the two drills above — creating sample
 records across every domain (D2C variant) or additionally exercising B2B
-company/hierarchy/catalog-restriction/payment scenarios **plus** quote →
-checkout → order → invoice → offline payment (B2B variant) — see
+company/hierarchy/catalog-restriction/payment scenarios **plus** the
+composable commercial stages (quote→order via `convert_to_order`, then
+optional order→invoice and invoice→offline payment) — see
 [**`WORKFLOW.md` §10**](./WORKFLOW.md#10-full-surface-check-d2c--b2b). It's
 written as a step-by-step runbook (not a script) since it involves
 preview→confirm judgment calls, an explicit keep-or-delete decision point,
 and — on multi-storefront stores — a required upfront channel-selection step;
-run it after a batch of domain changes or before a demo.
+run it after a batch of domain changes or before a demo. Ordinary operator
+requests must not treat §10 (or other playbooks) as auto-activated modes —
+see [Playbook Scope Rules](./AGENT.md#playbook-scope-rules-enforced-for-every-checklist)
+in `docs/AGENT.md`.
 
 ### Integration Tests
 
@@ -932,7 +939,8 @@ Define a `BigCommerceAPI` interface per domain package; mock with gomock. The co
 A comprehensive line-by-line security audit was performed across all source files. The full findings report is in **[SECURITY.md](./SECURITY.md)** and covers:
 
 - **Threat model** mapping attack vectors to mitigations
-- **10 findings** (3 critical, 3 high, 3 medium) — all remediated
+- **Nine primary findings (S1–S9):** 3 critical, 3 high, 3 medium — remediations and residual notes in SECURITY.md (S6 is handler-enforced confirmation, not a central auth boundary)
+- **Follow-ups S10–S12** (lower severity / hygiene): see SECURITY.md
 - **Remaining recommendations** for further hardening
 
 ### Key Security Controls Implemented

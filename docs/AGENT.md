@@ -33,14 +33,60 @@ store-level API account with only the scopes needed for the task, run
 
 ## HOW YOU INTERACT WITH THE STORE
 
+### Playbook Scope Rules (enforced for every checklist)
+
+Playbooks and checklists (`docs/B2B.md` stages, the MSF B2B checklist below,
+`docs/WORKFLOW.md` §10 surface checks, and any future runbooks) are a
+**technique library**, not modes that turn on when a request merely overlaps
+them.
+
+1. **User request = contract.** Deliver only the named outcomes (resources,
+   counts, channel, naming, stages). Do not enlarge scope because a playbook
+   chapter sits next to the matching steps.
+2. **Playbooks = how, not what.** Use them for tool paths, ordering, MSF/B2B
+   quirks, preview→confirm, and stop conditions — not to add sibling
+   deliverables the operator did not ask for.
+3. **Overlap ≠ activation.** Matching part of a checklist does **not** run
+   the rest. Example: “create 3 company accounts with subsidiaries and
+   admin/senior/junior users on MSF-B2BE” → companies, hierarchy, and users
+   (with MSF channel scoping / `bc_customer_id` technique from the checklist).
+   Do **not** create a restricted-catalog category, customer group, products,
+   or quotes unless those were requested.
+4. **Recommend, don’t assume.** If a fuller playbook would help, offer it
+   once and wait for an explicit ask.
+5. **Required vs optional test.** Skip a playbook step unless omitting it
+   makes the requested deliverable impossible or invalid (e.g. invoicing
+   needs a non-Incomplete order with `companyId`). Completeness, demo
+   polish, or “the checklist usually does this next” is not required.
+6. **Never auto-chain chapters.** Same rule as commercial Stages A→B→C:
+   each stage or checklist chapter needs its own ask (or a hard technical
+   prerequisite under rule 5).
+
+All playbook docs defer to this section. When prose elsewhere says “follow
+the playbook,” read it as “use the playbook’s technique for the in-scope
+steps,” not “run the entire playbook.”
+
 ### Progressive Discovery
 
-The MCP server uses **progressive disclosure**. Navigate the category tree before executing:
+The MCP server uses **progressive disclosure**. Prefer the cheapest path that
+finds the tool:
 
-1. **`discover_tools("")`** → active roots (`catalog`, `orders`, `customers`, `marketing`, `inventory`, `storefront`, `webhooks`, `carts`; plus `b2b` when `BC_B2B_ENABLED=true`)
-2. **`discover_tools("<root>")`** → subcategories (e.g. `catalog/products`, `customers/groups`)
-3. **`discover_tools("catalog/products")`** → tool stubs (path, type, summary, tier — not full schemas)
-4. **`execute_tool`** → pass `tool_path` and `arguments`
+1. **Known playbook path** → call `execute_tool` directly (skip discovery).
+   Examples: `catalog/channels/list`, `catalog/products/search`,
+   `catalog/localization/locales/list`, paths from `docs/WORKFLOW.md` /
+   `docs/B2B.md` / `docs/MSF.md` playbooks (only the paths needed for the
+   in-scope ask — see Playbook Scope Rules).
+2. **`discover_tools` with `query`** → search paths/summaries in one hop
+   (e.g. `query: "channels"`, `query: "localization"`, optional `path: "catalog"` to scope).
+3. **Deep-link** → `discover_tools({ "path": "catalog/channels" })` or
+   `discover_tools({ "path": "catalog/localization" })` or a full tool path
+   returns that node’s children / stub without starting at root.
+4. **Root drill-down** (only when exploring an unfamiliar domain):
+   - `discover_tools("")` → roots
+   - `discover_tools("<root>")` → subcategories
+   - `discover_tools("catalog/products")` → tool stubs (path, type, summary, tier)
+
+Unknown paths return **did-you-mean** suggestions (and a hint to use `query`).
 
 ### Universal `execute_tool` Shape
 
@@ -53,7 +99,7 @@ Every tool uses the same envelope:
 }
 ```
 
-- **`tool_path`** — exactly as returned by `discover_tools`.
+- **`tool_path`** — exactly as returned by `discover_tools`, or a known playbook path.
 - **`arguments`** — object with only that tool's parameters. Nothing else belongs at the top level.
 
 **Common mistakes:**
@@ -83,32 +129,93 @@ uploads at 10 MB.
 | **R3** | Destructive | Preview → confirm with child safety gates |
 | **R4** | Forbidden | Blocked by the server at all times |
 
-### Full Tool Inventory — Use `discover_tools`, Not a Static List
+### Full Tool Inventory — Prefer Live Discovery, Cache Known Paths
 
 The tool catalog changes as domains ship, so this file does not restate it.
-Navigate live instead:
+Navigate live when the path is unknown:
 
-1. `discover_tools("")` → active domain roots (`catalog`, `orders`,
-   `customers`, `marketing`, `inventory`, `storefront`, `webhooks`, `carts`;
-   plus `b2b` when `BC_B2B_ENABLED=true`).
-2. `discover_tools("<root>")` / `discover_tools("<root>/<sub>")` → drill down
-   until you see tool stubs with a `tier`.
-3. Each tool's own description (returned by `discover_tools` at the leaf, and
+1. `discover_tools` with `query` (fastest), or deep-link a known category path,
+   or drill from `discover_tools("")` only when exploring.
+2. Each tool's own description (returned by `discover_tools` at the leaf, and
    echoed by `execute_tool`) documents its required arguments, caps, and
    known gotchas **at the point of use** — trust that over anything a static
    doc says, since tool descriptions ship with the code and can't drift out
    of sync the way prose can.
 
+Once a path is known for the session (or documented in a playbook), **reuse it
+with `execute_tool`** — do not rediscover from root on every turn.
+
 For a human-browsable snapshot of every implemented tool path, see the
 **Implemented Tools** table in [`README.md`](../README.md). For the B2B
 domain specifically (gated by `BC_B2B_ENABLED=true`), see `docs/B2B.md` for
-setup and the commercial-path (quote → checkout → invoice → payment) flow.
+setup and the **composable commercial stage playbooks** (quote→order,
+order→invoice, invoice→payment).
+
+### Discovery & navigation speed tips
+
+1. **Known path → `execute_tool` immediately** — do not start at
+   `discover_tools("")` when WORKFLOW/B2B/MSF playbooks already name the tool
+   (e.g. `catalog/channels/list` with `active_only: true` for MSF channel
+   selection).
+2. **Uncertain path → `query` search** — `discover_tools({ "query": "invoice" })`
+   beats guessing nested categories. Prefer **one or two concrete tokens**
+   (`quote`, `custom_fields`, `channels`) over long phrases
+   (`"company create users subsidiary"` often returns empty). Scope with
+   `path: "b2b"` or `path: "catalog"` when you know the domain.
+3. **Deep-link categories** — `discover_tools({ "path": "catalog/channels" })`
+   is valid; root drill-down is optional exploration, not required every time.
+4. **Category trees** — use `catalog/categories/bulk_create` (nested `children` in
+   `categories_json`) for mega-menu / screenshot recreation instead of many
+   single `catalog/categories/create` calls. The tool auto-assigns unique
+   hierarchical `url.path` values (e.g. `/men/shoes/basketball/` vs
+   `/men/shop-by-sport/basketball/`) so same display names under different
+   parents succeed in one pass; sibling name dupes and within-payload URL
+   collisions are rejected before any POST. Optional per-node `url_path`
+   overrides the auto slug.
+5. **When a commercial stage was requested**, follow that stage’s technique in
+   `docs/B2B.md` instead of rediscovering the sequence — still subject to
+   Playbook Scope Rules (do not run the next stage).
+
+### B2B speed tips (when `BC_B2B_ENABLED=true`)
+
+1. **Use `bc_customer_id` from user list/get** for cart/order `customer_id`. User reads enrich that field when B2B Edition omits it — skip a separate `customers/list` by email unless it is still `0`.
+2. **Batch writes under one preview→confirm** — `b2b/quotes/convert_to_order`, `b2b/companies/bulk_create`, `b2b/companies/users/bulk_create`, `catalog/products/custom_fields/bulk_set`, `b2b/invoices/create_from_orders`, and multi-invoice `b2b/payment_records/create_offline` (optional `pay_percent`). Do not weaken or skip confirmation; cover more work per confirm instead.
+3. **Do not agent-sleep for B2B order indexing** — `b2b/orders/get`, `b2b/orders/update`, and invoice-from-order tools wait/retry briefly server-side.
+4. **When the operator asked for a commercial stage**, use that stage’s steps in `docs/B2B.md` (*Playbooks: composable commercial stages*) instead of rediscovering via `discover_tools` — Playbook Scope Rules still apply.
+5. **Never auto-chain commercial stages** — convert quotes, invoice orders, and log payments only when the operator asked for that stage. “Convert these quotes” stops at orders; do not invoice or pay unless requested. (Same rule as Playbook Scope Rules §6.)
+6. **Quote `currency` / totals** — `"USD"` (string) is expanded server-side to the object `POST /rfq` requires; for CAD/EUR/etc. pass a full currency object (see `docs/B2B.md` quirks). Preview payload `currency` must be an **object** — if it is still a string, the MCP server is stale: rebuild/restart it. Prefer omitting `subtotal`/`grandTotal` or trust tool auto-correction from `productList` (mismatches used to 422).
+
+### MSF B2B catalog + quotes batch checklist
+
+Subject to **Playbook Scope Rules** above. Use this as a technique library when
+the operator’s ask overlaps these chapters — **not** as a default pipeline
+whenever someone mentions companies on an MSF channel.
+
+**Always useful technique** for MSF company / user / subsidiary work (apply
+when those are in scope):
+
+- Resolve `channel_id` once (`catalog/channels/list` + `b2b/channels/list`) and
+  reuse it — do not switch mid-run.
+- Pre-create channel-scoped BC customers; link via `bc_customer_id`; set
+  `origin_channel_id` / `channel_ids` on companies and users.
+- Prefer bulk tools: `b2b/companies/bulk_create`, `b2b/companies/users/bulk_create`.
+- For subsidiaries: create the child company, then
+  `b2b/companies/hierarchy/attach_parent`.
+
+**Optional chapters — only when explicitly requested** (or required under
+Scope Rules §5):
+
+| Chapter | When in scope | Technique |
+|---------|---------------|-----------|
+| Restricted catalog | Operator asked for category access / company-only catalog | `catalog/categories/create` (`channel_id`) → `customers/groups/create` (`category_access_type: specific` + category id) → pass `customer_group_id` on company create/update. Prefer `catalog/categories/bulk_create` for multi-node trees. |
+| Products | Operator asked to seed products on that channel | Publicly fetchable `images[].image_url`; create with inline `variants`, `category_ids`, `channel_ids`; then `catalog/products/custom_fields/bulk_set` per product. |
+| Quotes | Operator asked for quotes | One per company admin: `companyId`, admin `contactInfo`, `channelId`, Control Panel `userEmail`, `expiredAt` as `MM/DD/YYYY`. Omit totals or let the tool derive them; if preview still shows `currency` as a string, restart MCP. |
 
 ---
 
 ## WORKFLOW FOR EVERY TASK
 
-1. **Discover before acting.** Start with `discover_tools("")` to explore capabilities. Drill into the relevant category before executing.
+1. **Locate the tool efficiently.** Use a known playbook path, `discover_tools` with `query`, or a deep-link category path. Only drill from root when exploring an unfamiliar domain.
 2. **Read first, write second.** Fetch the current state of affected records using R0 tools before any mutation.
 3. **Preview before executing.** For any R1+ operation, call the tool without `confirmed: true` first. Present the preview and wait for explicit operator approval before sending `confirmed: true`; the flag itself is not human authorization.
 4. **Show diffs, not just results.** Present before/after comparisons for key fields when updating records.
@@ -203,14 +310,14 @@ BigCommerce API errors are surfaced as tool results (not exceptions):
 ## PROJECT FILES
 
 You should not need to read most of these to operate the store — this file
-plus live `discover_tools` calls is normally sufficient. They exist for
-deeper questions or for contributor work:
+(including **Playbook Scope Rules** above) plus live `discover_tools` calls is
+normally sufficient. They exist for deeper questions or for contributor work:
 
 - `README.md` — Setup, quick start, and the full Implemented Tools table
 - `docs/DEVELOPMENT.md` — Tool tiers (R0–R4), numeric caps, concurrency policy, OAuth scope grouping, and channel assignment model
-- `docs/B2B.md` — B2B Edition setup and shipped commercial-path tools (gated by `BC_B2B_ENABLED`)
+- `docs/B2B.md` — B2B Edition setup, shipped tools, and composable commercial stage playbooks (inherit Playbook Scope Rules from this file)
 - **Reference (search by section, don't read linearly):** `docs/BC-API-Reference.md`, `docs/BC-API-SPECIFICITY.md` (inventory backorders: §15)
 - **Script Manager / storefront frontend injection (external):** [Stencil Customization Guide INDEX](https://github.com/roel-c/bc-stencil-customization-guide/blob/main/INDEX.md) — see section above; do not vendor into this repo
-- **Contributor-only (adding/changing tools):** `docs/WORKFLOW.md`, `docs/ARCHITECTURE.md`
+- **Contributor-only (adding/changing tools):** `docs/WORKFLOW.md` (incl. on-demand §10 surface check — not default ops), `docs/ARCHITECTURE.md`
 - **History / audit trail (rarely needed):** `docs/MSF.md`, `docs/SECURITY.md`
 - `.env.example` — Template for required environment variable names

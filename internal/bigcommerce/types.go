@@ -112,6 +112,24 @@ func fieldErrorStrings(raw json.RawMessage) []string {
 	if len(raw) == 0 || string(raw) == "null" || string(raw) == "{}" {
 		return nil
 	}
+	// Some V3 endpoints (e.g. /promotions/{id}/reschedulecodes) send errors
+	// as an array of {status, title, detail} objects.
+	var arr []struct {
+		Title   string `json:"title"`
+		Detail  string `json:"detail"`
+		Message string `json:"message"`
+	}
+	if json.Unmarshal(raw, &arr) == nil {
+		var out []string
+		for _, e := range arr {
+			for _, s := range []string{e.Title, e.Detail, e.Message} {
+				if s != "" && !contains(out, s) {
+					out = append(out, s)
+				}
+			}
+		}
+		return out
+	}
 	var m map[string]any
 	if json.Unmarshal(raw, &m) != nil || len(m) == 0 {
 		return nil
@@ -377,9 +395,9 @@ type Product struct {
 // endpoint uses "path". Both are deserialized; GetPath() returns whichever
 // is populated.
 type CustomURL struct {
-	URL          string `json:"url"`
-	Path         string `json:"path"`
-	IsCustomized bool   `json:"is_customized"`
+	URL          string `json:"url,omitempty"`
+	Path         string `json:"path,omitempty"`
+	IsCustomized bool   `json:"is_customized,omitempty"`
 }
 
 // GetPath returns the URL path regardless of which API shape populated it.
@@ -769,19 +787,21 @@ type Category struct {
 }
 
 // CategoryCreate is the payload for creating a new category via
-// PUT /v3/catalog/trees/categories. Required: name, tree_id, parent_id.
+// POST /v3/catalog/trees/categories. Required: name, plus tree_id (roots) or parent_id (children).
+// Prefer setting URL.Path to a unique hierarchical slug for reliable batch creates.
 type CategoryCreate struct {
-	Name               string `json:"name"`
-	TreeID             int    `json:"tree_id,omitempty"`
-	ParentID           int    `json:"parent_id,omitempty"`
-	Description        string `json:"description,omitempty"`
-	PageTitle          string `json:"page_title,omitempty"`
-	MetaDescription    string `json:"meta_description,omitempty"`
-	SearchKeywords     string `json:"search_keywords,omitempty"`
-	IsVisible          *bool  `json:"is_visible,omitempty"`
-	SortOrder          int    `json:"sort_order,omitempty"`
-	DefaultProductSort string `json:"default_product_sort,omitempty"`
-	ImageURL           string `json:"image_url,omitempty"`
+	Name               string     `json:"name"`
+	TreeID             int        `json:"tree_id,omitempty"`
+	ParentID           int        `json:"parent_id,omitempty"`
+	Description        string     `json:"description,omitempty"`
+	PageTitle          string     `json:"page_title,omitempty"`
+	MetaDescription    string     `json:"meta_description,omitempty"`
+	SearchKeywords     string     `json:"search_keywords,omitempty"`
+	IsVisible          *bool      `json:"is_visible,omitempty"`
+	SortOrder          int        `json:"sort_order,omitempty"`
+	DefaultProductSort string     `json:"default_product_sort,omitempty"`
+	ImageURL           string     `json:"image_url,omitempty"`
+	URL                *CustomURL `json:"url,omitempty"`
 }
 
 // CategoryUpdate is the payload for updating an existing category via
@@ -881,25 +901,44 @@ type ProductChannelAssignment struct {
 	ChannelID int `json:"channel_id"`
 }
 
+// MaxPriceListLayers is the maximum number of fallback layers per price list
+// (verified against the API: a 6th layer returns 422).
+const MaxPriceListLayers = 5
+
+// PriceListLayer is one fallback ("cascading") price list reference. Layers are
+// evaluated in array order after the primary list.
+type PriceListLayer struct {
+	PriceListID int `json:"price_list_id"`
+}
+
 // PriceList represents a BigCommerce price list (GET /v3/pricelists).
+// Layers is always non-nil after decoding so an unlayered list serializes as [].
 type PriceList struct {
-	ID           int    `json:"id,omitempty"`
-	Name         string `json:"name,omitempty"`
-	Active       bool   `json:"active"`
-	DateCreated  string `json:"date_created,omitempty"`
-	DateModified string `json:"date_modified,omitempty"`
+	ID           int              `json:"id,omitempty"`
+	Name         string           `json:"name,omitempty"`
+	Active       bool             `json:"active"`
+	Layers       []PriceListLayer `json:"layers"`
+	DateCreated  string           `json:"date_created,omitempty"`
+	DateModified string           `json:"date_modified,omitempty"`
 }
 
 // PriceListCreate is the payload for POST /v3/pricelists.
 type PriceListCreate struct {
-	Name   string `json:"name"`
-	Active *bool  `json:"active,omitempty"`
+	Name   string           `json:"name"`
+	Active *bool            `json:"active,omitempty"`
+	Layers []PriceListLayer `json:"layers,omitempty"`
 }
 
 // PriceListUpdate is the payload for PUT /v3/pricelists/{price_list_id}.
+//
+// Layers has three states, which the API distinguishes:
+//   - nil pointer: field omitted, layers unchanged
+//   - pointer to an empty slice: serializes as [], removes all layers
+//   - pointer to a non-empty slice: replaces the whole set
 type PriceListUpdate struct {
-	Name   *string `json:"name,omitempty"`
-	Active *bool   `json:"active,omitempty"`
+	Name   *string           `json:"name,omitempty"`
+	Active *bool             `json:"active,omitempty"`
+	Layers *[]PriceListLayer `json:"layers,omitempty"`
 }
 
 // PriceListListParams encodes supported list filters for GET /v3/pricelists.
@@ -956,6 +995,18 @@ type PriceListRecordUpsert struct {
 	MapPrice         *float64                   `json:"map_price,omitempty"`
 	BulkPricingTiers []PriceListBulkPricingTier `json:"bulk_pricing_tiers,omitempty"`
 }
+
+// PriceListRecordBatchUpsert is one row of the cross-list
+// PUT /v3/pricelists/records: a record plus the price list it belongs to.
+// The embedded fields are flattened into the same JSON object.
+type PriceListRecordBatchUpsert struct {
+	PriceListID int `json:"price_list_id"`
+	PriceListRecordUpsert
+}
+
+// MaxPriceListRecordBatchRows is the API limit for PUT /v3/pricelists/records
+// (verified 2026-12-09: 1000 accepted, 1001 returns 413).
+const MaxPriceListRecordBatchRows = 1000
 
 // PriceListRecordListParams encodes record filters for GET /pricelists/{id}/records.
 type PriceListRecordListParams struct {
@@ -1685,29 +1736,32 @@ const (
 // /v3/promotions/{id}. Rules / Notifications / Customer / ShippingAddress /
 // Schedule / Channels stay raw because they are polymorphic.
 type Promotion struct {
-	ID                             int             `json:"id,omitempty"`
-	Name                           string          `json:"name,omitempty"`
-	DisplayName                    string          `json:"display_name,omitempty"`
-	RedemptionType                 string          `json:"redemption_type,omitempty"`
-	Status                         string          `json:"status,omitempty"`
-	StartDate                      string          `json:"start_date,omitempty"`
-	EndDate                        string          `json:"end_date,omitempty"`
-	CurrencyCode                   string          `json:"currency_code,omitempty"`
-	MaxUses                        *int            `json:"max_uses,omitempty"`
-	CurrentUses                    int             `json:"current_uses,omitempty"`
-	Stop                           *bool           `json:"stop,omitempty"`
-	CanBeUsedWithOtherPromotions   *bool           `json:"can_be_used_with_other_promotions,omitempty"`
-	CouponOverridesOtherPromotions *bool           `json:"coupon_overrides_other_promotions,omitempty"`
-	CouponType                     string          `json:"coupon_type,omitempty"`
-	CreatedFrom                    string          `json:"created_from,omitempty"`
-	Customer                       json.RawMessage `json:"customer,omitempty"`
-	Rules                          json.RawMessage `json:"rules,omitempty"`
-	Notifications                  json.RawMessage `json:"notifications,omitempty"`
-	ShippingAddress                json.RawMessage `json:"shipping_address,omitempty"`
-	Schedule                       json.RawMessage `json:"schedule,omitempty"`
-	Channels                       json.RawMessage `json:"channels,omitempty"`
-	Codes                          json.RawMessage `json:"codes,omitempty"`
-	MultipleCodes                  json.RawMessage `json:"multiple_codes,omitempty"`
+	ID                             int    `json:"id,omitempty"`
+	Name                           string `json:"name,omitempty"`
+	DisplayName                    string `json:"display_name,omitempty"`
+	RedemptionType                 string `json:"redemption_type,omitempty"`
+	Status                         string `json:"status,omitempty"`
+	StartDate                      string `json:"start_date,omitempty"`
+	EndDate                        string `json:"end_date,omitempty"`
+	CurrencyCode                   string `json:"currency_code,omitempty"`
+	MaxUses                        *int   `json:"max_uses,omitempty"`
+	CurrentUses                    int    `json:"current_uses,omitempty"`
+	Stop                           *bool  `json:"stop,omitempty"`
+	CanBeUsedWithOtherPromotions   *bool  `json:"can_be_used_with_other_promotions,omitempty"`
+	CouponOverridesOtherPromotions *bool  `json:"coupon_overrides_other_promotions,omitempty"`
+	CouponType                     string `json:"coupon_type,omitempty"`
+	CreatedFrom                    string `json:"created_from,omitempty"`
+	// IsArchived is set by BigCommerce (POST /promotions/archive); it is
+	// read-only and stripped from update payloads.
+	IsArchived      *bool           `json:"is_archived,omitempty"`
+	Customer        json.RawMessage `json:"customer,omitempty"`
+	Rules           json.RawMessage `json:"rules,omitempty"`
+	Notifications   json.RawMessage `json:"notifications,omitempty"`
+	ShippingAddress json.RawMessage `json:"shipping_address,omitempty"`
+	Schedule        json.RawMessage `json:"schedule,omitempty"`
+	Channels        json.RawMessage `json:"channels,omitempty"`
+	Codes           json.RawMessage `json:"codes,omitempty"`
+	MultipleCodes   json.RawMessage `json:"multiple_codes,omitempty"`
 }
 
 // PromotionListParams encodes the documented filter / sort / paging knobs on
@@ -1722,6 +1776,7 @@ type PromotionListParams struct {
 	RedemptionType string // "automatic" | "coupon"
 	Status         string // ENABLED | DISABLED | INVALID
 	Channels       []int  // filter to promotions targeting these channel IDs
+	IsFeatured     *bool  // featured-promotion filter (AUTOMATIC only); nil = no filter
 	Sort           string // id | name | priority | start_date
 	Direction      string // asc | desc
 	Page           int
@@ -1754,6 +1809,18 @@ type CouponCode struct {
 	MaxUsesPerCustomer int    `json:"max_uses_per_customer,omitempty"`
 	CurrentUses        int    `json:"current_uses,omitempty"`
 	Created            string `json:"created,omitempty"`
+	// Schedule is a custom validity window for the code. It is always present
+	// on reads (null when the code inherits the promotion's schedule), so a
+	// pointer with omitempty keeps it out of anything we marshal for writes.
+	Schedule *CouponCodeSchedule `json:"schedule,omitempty"`
+}
+
+// CouponCodeSchedule is a custom validity window for a coupon code, contained
+// within the parent promotion's schedule. Times are RFC3339 UTC. ValidUntil
+// nil means no end, which is only allowed when the promotion has no end date.
+type CouponCodeSchedule struct {
+	ValidFrom  string  `json:"valid_from"`
+	ValidUntil *string `json:"valid_until"`
 }
 
 // CouponCodeCreate is the POST body for /v3/promotions/{id}/codes.
@@ -1766,9 +1833,12 @@ type CouponCodeCreate struct {
 // CouponCodeListParams encodes the cursor-paginated GET filters/options for
 // /v3/promotions/{id}/codes.
 type CouponCodeListParams struct {
-	Before string // cursor for previous page
-	After  string // cursor for next page
-	Limit  int    // page size (BigCommerce default applies when 0)
+	Before        string // cursor for previous page
+	After         string // cursor for next page
+	Limit         int    // page size (BigCommerce default applies when 0)
+	Code          string // exact code filter
+	ValidFromMin  int64  // valid_from:min, Unix seconds; codes with a custom valid_from on or after this
+	ValidUntilMax int64  // valid_until:max, Unix seconds; codes with a custom valid_until on or before this
 }
 
 // CouponCodeListResponse wraps a single page of codes plus the cursor meta
@@ -1786,21 +1856,59 @@ type CouponCodeCursors struct {
 
 // CodeGenRequest is the POST body for /v3/promotions/{id}/codegen. BC caps
 // batch_size at 250 per call; we surface that limit explicitly here.
+//
+// Field names follow BigCommerce's schema exactly. BigCommerce silently
+// ignores unknown fields on this endpoint (it still returns 201), so a wrong
+// name does not error — it just produces default codes.
 type CodeGenRequest struct {
-	BatchSize          int    `json:"batch_size"`
-	Prefix             string `json:"prefix,omitempty"`
-	Suffix             string `json:"suffix,omitempty"`
-	Length             int    `json:"length,omitempty"` // 6..16 documented
-	Format             string `json:"format,omitempty"` // "NUMBERS" | "LETTERS" | "ALPHANUMERIC"
-	Separator          string `json:"separator,omitempty"`
-	MaxUses            *int   `json:"max_uses,omitempty"`
-	MaxUsesPerCustomer *int   `json:"max_uses_per_customer,omitempty"`
+	BatchSize          int                 `json:"batch_size"`
+	Prefix             string              `json:"prefix,omitempty"`
+	Suffix             string              `json:"suffix,omitempty"`
+	Delimiter          string              `json:"delimiter,omitempty"`          // "_" or "-"; only applied next to a prefix/suffix
+	CodeLength         int                 `json:"code_length,omitempty"`        // 6..16 (random part only), default 16
+	ExcludeCharacters  []string            `json:"exclude_characters,omitempty"` // single A-Z / 0-9 characters to leave out
+	MaxUses            *int                `json:"max_uses,omitempty"`
+	MaxUsesPerCustomer *int                `json:"max_uses_per_customer,omitempty"`
+	Schedule           *CouponCodeSchedule `json:"schedule,omitempty"`
 }
 
-// CodeGenResponse is the response shape from /v3/promotions/{id}/codegen.
-// BigCommerce returns the freshly generated codes inline.
-type CodeGenResponse struct {
-	Generated []CouponCode `json:"data"`
+// RescheduleCouponCodesRequest is the PUT body for
+// /v3/promotions/{id}/reschedulecodes. Schedule has no omitempty on purpose:
+// a nil Schedule is sent as null, which resets the codes to inherit the
+// promotion's schedule.
+type RescheduleCouponCodesRequest struct {
+	IDs      []int               `json:"ids"`
+	Schedule *CouponCodeSchedule `json:"schedule"`
+}
+
+// PromotionTask tracks a long-running promotions operation, today only a
+// coupon code CSV import. A store has one task at a time; a new import
+// replaces it, and a task expires 7 days after creation.
+type PromotionTask struct {
+	PromotionID   int                  `json:"promotion_id"`
+	Status        string               `json:"status"` // queued | processing | completed | failed
+	Import        *PromotionTaskImport `json:"import,omitempty"`
+	CreatedAt     string               `json:"created_at,omitempty"`
+	FinishedAt    *string              `json:"finished_at"`
+	FailureReason *string              `json:"failure_reason"`
+}
+
+// PromotionTaskImport is the progress of a coupon code import.
+type PromotionTaskImport struct {
+	CodesTotal     int                         `json:"codes_total"`
+	CodesCreated   int                         `json:"codes_created"`
+	CodesFailed    int                         `json:"codes_failed"`
+	FailureDetails []PromotionTaskImportDetail `json:"failure_details"`
+}
+
+// PromotionTaskImportDetail is one failure_details entry. BigCommerce sends
+// one of two shapes: duplicates ({message, codes}) or rows abandoned after
+// repeated failures ({message, first_occurrence_row, count}).
+type PromotionTaskImportDetail struct {
+	Message            string   `json:"message"`
+	Codes              []string `json:"codes,omitempty"`
+	FirstOccurrenceRow int      `json:"first_occurrence_row,omitempty"`
+	Count              int      `json:"count,omitempty"`
 }
 
 // ---------------------------------------------------------------------------

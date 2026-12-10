@@ -421,7 +421,9 @@ Scope required: `store_price_lists`
 | GET | `/v3/pricelists/{id}/records` | Get all price records | Paginated |
 | PUT | `/v3/pricelists/{id}/records` | Upsert price records (bulk) | Serial — no parallel |
 | DELETE | `/v3/pricelists/{id}/records` | Delete price records | |
-| GET | `/v3/pricelists/records` | Get records across all price lists | Available in API, currently not surfaced in MCP |
+| PUT | `/v3/pricelists/records` | Upsert price records across several lists (batch) | Top-level array; each row carries `price_list_id`, `currency`, `variant_id` or `sku` (not both). Max **1000** rows (1001 → 413). Concurrency limit 1 per store. Not atomic: 422 with `errors{"<idx>.<field>"}` + `meta.saved_records`, valid rows written (incl. rows for an unknown list failing alone). A new record needs `price`; an existing one can take `sale_price` alone. Missing `currency` → 400 (2026-12-09 probe) |
+| POST | `/v3/pricelists/records` | Create price records across several lists (batch) | Max 100 rows, concurrency 10; a conflict with an existing record rolls back the whole batch (per docs). No MCP tool |
+| GET | `/v3/pricelists/records` | _Not usable_ | Returns `400 Input is invalid` for every filter combination tried (2026-12-09 probe) — appears to be parsed as `/{price_list_id}/…`. Do not build on it; read per list via `/{id}/records` |
 | GET | `/v3/pricelists/assignments` | List price list assignments | |
 | POST | `/v3/pricelists/assignments` | Create price list assignments (batch) | Batch limit 25 |
 | PUT | `/v3/pricelists/{price_list_id}/assignments` | Upsert one price list assignment | Single assignment per call |
@@ -431,10 +433,25 @@ Scope required: `store_price_lists`
 **Implementation notes (`catalog/pricelists` subtree)** — MCP now ships:
 
 - `catalog/pricelists/*` (list/get/create/update/delete)
-- `catalog/pricelists/records/*` (list/upsert/delete)
+- `catalog/pricelists/records/*` (list/upsert/delete). `records/delete` takes `variant_ids` / `skus` / `currency`, and also accepts the API's own `variant_id:in` / `sku:in` as aliases (handled in code but not declared in the tool schema, since no tool here declares colon-named properties and some clients reject `:` in schema property names; documented in the tool description instead)
+- `catalog/pricelists/records/upsert_cross_list` — the cross-list `PUT /v3/pricelists/records` (≤ 1000 rows, preview summarizes each target list)
 - `catalog/pricelists/assignments/*` (list/create_batch/upsert/delete)
 
-All write operations are preview→confirm, and `catalog/pricelists/records/upsert` is R2 with a conservative **100-row** cap per tool call and serial execution policy.
+**Cascading price lists (`layers`)** — verified against the live API (2026-12-09):
+
+- `layers` is `[{ "price_list_id": n }]` on create, update, get and list; evaluated in array order after the primary list. Lists with none return `[]`.
+- Maximum **5** layers (a 6th returns 422 `The number of layers cannot exceed 5.`). The OpenAPI text saying 1 is stale.
+- PUT semantics: omitted = unchanged, `[]` = remove all, non-empty = **replaces** the whole set. `null` also clears silently, so the MCP rejects it.
+- API 422s: self-reference, duplicate ids, nonexistent id.
+- Accepted without error: inactive layer (kept, skipped at resolution), deactivating a primary that has layers, and nested layers — including circular references (X → Y → X, and a 3-list cycle) — but the platform does **not** resolve through them.
+- **Nested layers are not evaluated** (Pricing API probe, 2026-12-09: P→[A,B], A→[C], C→[D]). A price held only in C or D resolved to the catalog price; a variant priced in both B and C resolved to B (direct layer), not C. Only the primary's direct layers are used; a list's own `layers` are ignored when it is used as someone else's layer.
+- **Deleting a list that is a layer succeeds silently** and BigCommerce removes it from the primary's `layers`. The MCP delete preview scans all lists and warns.
+- Only the primary list needs an assignment; fallback lists need none.
+- `prices_entered_with_tax` is not returned on price lists, and sending it on create returned 422 (`error.expected.jsstring`). Inclusive/exclusive mismatches are therefore left to the API's 422.
+
+All write operations are preview→confirm, and `catalog/pricelists/records/upsert` is R2 with a **1000-row** cap per tool call (the API limit) and serial execution policy.
+
+**Bulk upsert limits and failures** — verified against the live API (2026-12-09): 1000 rows per `PUT /v3/pricelists/{id}/records` are accepted and 1001 returns `413` ("The maximum items allowed in the array is 1000"). The bulk write is **not atomic**: a failing row returns `422 Bulk operation has failed` with `errors: {"<0-based row>.<field>": message}` and `meta.saved_records: N`, and the valid rows are written. The MCP reports the saved count and the failed row indices so only those rows are resent. The same variant + currency twice in one payload is accepted without error.
 
 ---
 
@@ -761,15 +778,23 @@ Default `redemption_type`s: `AUTOMATIC` and `COUPON`. The field is **read-only a
 
 | Method | Endpoint | Description |
 |---|---|---|
-| GET | `/v3/promotions` | List promotions. Filters: `id`, `name`, `code`, `query` (matches name or code), `currency_code`, `redemption_type` (`automatic`\|`coupon`), `status` (`ENABLED`\|`DISABLED`\|`INVALID`), `channels` (CSV of channel IDs). Sort: `id\|name\|priority\|start_date` × `asc\|desc`. Page/limit pagination (default limit 50). |
+| GET | `/v3/promotions` | List promotions. Filters: `id`, `name`, `code`, `query` (matches name or code), `currency_code`, `redemption_type` (`automatic`\|`coupon`), `status` (`ENABLED`\|`DISABLED`\|`INVALID`), `channels` (CSV of channel IDs), `is_featured` (`true`\|`false`; featured promotions are AUTOMATIC-only, max 5 per store). Sort: `id\|name\|priority\|start_date` × `asc\|desc`. Page/limit pagination (default limit 50). |
 | POST | `/v3/promotions` | Create one promotion. Single-record (not bulk). Body must include `rules[]` (one or more) plus `redemption_type` and other top-level fields. |
 | GET | `/v3/promotions/{id}` | Get a single promotion. |
 | PUT | `/v3/promotions/{id}` | Replace a promotion. **`redemption_type` is read-only.** PUT replaces the entire document; partial updates require fetch + merge on the caller side. |
 | DELETE | `/v3/promotions?id:in=…` | **Bulk delete** (max 50 ids/call). 422 if any promotion still has coupon codes attached — delete the codes first via `/v3/promotions/{id}/codes` before the promotion itself. |
-| GET | `/v3/promotions/{id}/codes` | List coupon codes attached to a promotion. **Cursor-paginated** via `before`/`after` (not page/limit); BigCommerce default rate limit is **10 concurrent** here (lower than other coupon endpoints). |
+| GET | `/v3/promotions/{id}/codes` | List coupon codes attached to a promotion. **Cursor-paginated** via `before`/`after` (not page/limit); BigCommerce default rate limit is **10 concurrent** here (lower than other coupon endpoints). Filters: `code`, `valid_from:min`, `valid_until:max` (Unix seconds, custom code windows only). |
 | POST | `/v3/promotions/{id}/codes` | Create a single coupon code. Body: `code` (required, ≤50 chars; allowed: letters / numbers / spaces / underscores / hyphens), `max_uses` (0 = unlimited; **parent promotion's `max_uses` overrides**), `max_uses_per_customer` (0 = unlimited). **No PUT** — coupon codes are immutable; to change a code, delete and recreate. |
-| POST | `/v3/promotions/{id}/codegen` | Generate a batch of coupon codes for a `coupon_type=BULK` promotion. Body: `batch_size` (≤250), `prefix`, `suffix`, `length` (6..16, excludes prefix/suffix), `format` (`NUMBERS`\|`LETTERS`\|`ALPHANUMERIC`), `separator`. SINGLE-type promotions are rejected with 422. |
+| POST | `/v3/promotions/{id}/codegen` | Generate a batch of coupon codes for a `coupon_type=BULK` promotion. Body: `batch_size` (≤250), `prefix`/`suffix` (≤20 chars of `A-Z0-9_-`), `delimiter` (`_` or `-`, only applied next to a prefix/suffix), `code_length` (6..16, random part only, default 16), `exclude_characters` (array of single `A-Z0-9` characters), `max_uses`, `max_uses_per_customer`, `schedule` (`{valid_from, valid_until}`). Total code length is capped at 50. Unknown fields are **silently ignored** (still 201), so wrong names such as `length`/`format`/`separator` do nothing. SINGLE-type promotions are rejected with 405. The 201 response carries the minted codes inline: `data.{created, batch_size, max_uses, max_uses_per_customer, codes[].code, schedule}`. |
 | DELETE | `/v3/promotions/{id}/codes?id:in=…` | Bulk-delete coupon codes by id (max **50**/call per BC). |
+| DELETE | `/v3/promotions/{id}/codes/{code_id}` | Delete one coupon code by id (204 even if it does not exist). |
+| GET | `/v3/promotions/codes?code=…` | Look a code up store-wide by its string; each result carries `promotion_id`. |
+| DELETE | `/v3/promotions/codes?code=…` | Delete a code by its string (204 even if it does not exist). |
+| PUT | `/v3/promotions/{id}/reschedulecodes` | Set or clear the custom window on ≤**250** codes of a BULK promotion. Body `{ids, schedule}`; `schedule: null` resets to the promotion's schedule. Atomic (any bad id → 422). Window must be inside the promotion's dates; `valid_until: null` only if the promotion has no end date. Not allowed on archived promotions. 204 on success. |
+| POST | `/v3/promotions/{id}/import-codes` | Import codes from a CSV (multipart field `importfile`, name ending `.csv`, whole body ≤20 MB) into a BULK promotion. Header must be exactly `code,max_uses,max_uses_per_customer,valid_from,valid_until`; every row needs all 5 columns. The whole file is validated first (422 lists ≤20 bad rows in `errors.rows`); then the import is queued and the response is the tracking task. One import per store at a time (429 otherwise); re-uploading the latest file is a 422. Rate limit **3 concurrent**. |
+| POST | `/v3/promotions/archive` | Archive promotions (body: array of ids; 204). Archiving a coupon promotion deletes all its codes asynchronously (observed live: gone within seconds for a small promotion); archiving also removes featured status. Verified live: the promotion keeps its `status`, gains read-only `is_archived: true` (not in the published spec), still appears in normal `GET /v3/promotions` lists (there is no status or archived filter), and can still be deleted. Archive/unarchive return 204 for already-archived and nonexistent ids alike. |
+| POST | `/v3/promotions/unarchive` | Unarchive promotions (body: array of ids; 204). Restored promotions go to the bottom of the priority list. |
+| GET | `/v3/promotions/latest-task` | The store's single latest promotion task (coupon code import): `status` (`queued`\|`processing`\|`completed`\|`failed`), `import.{codes_total, codes_created, codes_failed, failure_details}`, `failure_reason`. 204 when there is none; tasks expire after 7 days. |
 | GET | `/v2/coupons` | Legacy V2 coupons surface. Cursor-paginated as of Jan 2025; superseded by `/v3/promotions` + `/codes` for new builds. |
 | POST | `/v2/coupons` | Create a V2 coupon. |
 | PUT | `/v2/coupons/{id}` | Update a V2 coupon. |
@@ -779,7 +804,7 @@ Default `redemption_type`s: `AUTOMATIC` and `COUPON`. The field is **read-only a
 
 **Promotion settings fields** (current live shape): `promotions_triggered_by_products_with_zero_product_price` (bool), `promotions_apply_on_products_with_custom_product_price` (bool), `number_of_coupons_allowed_at_checkout` (int 1..5; >1 is Enterprise-only), `promotions_applied_on_original_product_price` (bool).
 
-**Rule engine shape** — each `rules[]` entry has exactly one of five `action` shapes: `cart_items` (per-line discount + `strategy ∈ LEAST_EXPENSIVE|MOST_EXPENSIVE`, `as_total`, `items` matcher), `cart_value` (order-level discount), `shipping` (`free_shipping: true`, optional `zone_ids`/`shipping_methods`), `gift_item` (`product_id`, `quantity`), `fixed_price_set` (`price` + `items`). `discount` accepts exactly one of `percentage_amount` | `fixed_amount` (string-encoded). `condition` is recursively polymorphic — `cart` (with optional `items` matcher, `minimum_quantity`, `minimum_spend`) plus `and|or|not` operators. `items` matchers accept the leaves `products|categories|brands|variants` (non-empty integer arrays) plus the same `and|or|not` operators. `customer.group_ids` and `customer.excluded_group_ids` are mutually exclusive (BC 422). `notifications[].type ∈ PROMOTION|UPSELL|ELIGIBLE|APPLIED`; `locations ∈ HOME_PAGE|PRODUCT_PAGE|CART_PAGE|CHECKOUT_PAGE`. **BigCommerce recommends ≤ 10 rules per promotion and < 100 active promotions per store** (above that the checkout slows / risks OOM).
+**Rule engine shape** — each `rules[]` entry has exactly one of seven `action` shapes: `cart_items` (per-line discount + `strategy ∈ LEAST_EXPENSIVE|LEAST_EXPENSIVE_ONLY|MOST_EXPENSIVE|MOST_EXPENSIVE_ONLY`, `as_total`, `items` matcher), `cart_value` (order-level discount), `shipping` (**`zone_ids` required**: `"*"` or an array of zone ids; `free_shipping` is read-only), `shipping_discount` (`discount` + **`method_ids`** `"*"` or an array), `gift_item` (`product_id`/`variant_id`, `quantity`), `fixed_price_set` (**`fixed_price`** string money + **`quantity`**, optional `items`, `strategy`, `exclude_items_on_sale`, `include_items_considered_by_condition`; there is no `price` field) and `combo` (`fixed_price` > 0, must be paired with a `combo` condition: 2–5 `items` branches each `{quantity 1–5, one of products|categories|brands|variants}`). `discount` accepts exactly one of `percentage_amount` | `fixed_amount` (string-encoded). `condition` is recursively polymorphic — `cart` (with optional `items` matcher, `minimum_quantity`, `minimum_spend`) plus `and|or|not|combo` operators. `items` matchers accept the leaves `products|categories|brands|variants` (non-empty integer arrays), `product_option` (`{type: "string_match", name, values[]}`) and `product_custom_field` (`{name, values[]}`) plus the same `and|or|not` operators. `customer.group_ids` and `customer.excluded_group_ids` are mutually exclusive (BC 422). `notifications[].type ∈ PROMOTION|UPSELL|ELIGIBLE|APPLIED`; `locations ∈ HOME_PAGE|PRODUCT_PAGE|CART_PAGE|CHECKOUT_PAGE`. **BigCommerce recommends ≤ 10 rules per promotion and < 100 active promotions per store** (above that the checkout slows / risks OOM).
 
 **Coupon-only outer fields** (only valid when `redemption_type=COUPON`): `coupon_type ∈ SINGLE | BULK` (default SINGLE), `coupon_overrides_other_promotions` (only valid when `can_be_used_with_other_promotions=false`; BC 422 otherwise), `multiple_codes` (BULK only), and the **deprecated** `coupon_overrides_automatic_when_offering_higher_discounts` (BC says use `coupon_overrides_other_promotions` instead).
 
@@ -980,13 +1005,21 @@ Endpoint: `https://api.bigcommerce.com/stores/{store_hash}/graphql`
 Auth: `X-Auth-Token` (same as REST)
 Best for: Complex catalog queries, admin mutations where REST endpoints don't yet have batch support
 
-Notable available mutations:
+**Used by this MCP (typed only — no raw GraphQL tool):**
+
+| Area | Tool prefix | Notes |
+|------|-------------|-------|
+| Channel locales | `catalog/localization/locales/*` | `store.locales`, `locale.add/update/deleteLocale`; max 5 locales/channel |
+| MSF product overlays | `catalog/localization/overrides/*` | PDP `overridesForLocale` / `setProduct*` / `removeProduct*`; option + custom-field overlays under `overrides/options/*` and `overrides/custom_fields/*`; International Enhancements |
+| Catalog translations | `catalog/localization/translations/*` | `store.translations`, `translation.update/deleteTranslations`; Store Translations OAuth; non-default locales only |
+
+Notable other Admin GraphQL surfaces (not yet MCP tools):
 
 - `createProductReview`, `updateProductReview`, `deleteProductReview`
 - Order-related queries and event hooks
 - `updateSettings`, `updateStorefrontSettings`
 
-**LLM Note:** GraphQL Admin API is actively expanding. Prefer REST V3 for bulk write operations; use GraphQL for reads that would otherwise require multiple REST calls.
+**LLM Note:** Prefer REST V3 for bulk catalog writes. Use `catalog/localization/*` for locale overlays and translations — do not invent raw GraphQL documents.
 
 ---
 

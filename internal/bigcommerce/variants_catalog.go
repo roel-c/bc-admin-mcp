@@ -36,6 +36,37 @@ func (c *Client) SearchVariants(ctx context.Context, params map[string]string) (
 	return out, nil
 }
 
+// SearchVariantsPage fetches one page of GET /v3/catalog/variants: the same
+// query parameters as SearchVariants, plus page (1-based) and limit (1-250).
+// It returns BigCommerce's pagination block so callers can offer "next page"
+// instead of pulling the whole catalog into one response.
+func (c *Client) SearchVariantsPage(ctx context.Context, params map[string]string, page, limit int) ([]Variant, Pagination, error) {
+	vals := url.Values{}
+	for k, v := range params {
+		vals.Set(k, v)
+	}
+	vals.Set("page", strconv.Itoa(page))
+	vals.Set("limit", strconv.Itoa(limit))
+
+	body, err := c.Get(ctx, "catalog/variants?"+vals.Encode())
+	if err != nil {
+		return nil, Pagination{}, fmt.Errorf("search variants page %d: %w", page, err)
+	}
+	var resp PaginatedResponse
+	if err := json.Unmarshal(body, &resp); err != nil {
+		return nil, Pagination{}, fmt.Errorf("parse variants page %d: %w", page, err)
+	}
+	out := make([]Variant, 0, len(resp.Data))
+	for _, r := range resp.Data {
+		var v Variant
+		if err := json.Unmarshal(r, &v); err != nil {
+			return nil, Pagination{}, fmt.Errorf("unmarshal variant: %w", err)
+		}
+		out = append(out, v)
+	}
+	return out, resp.Meta.Pagination, nil
+}
+
 // ListVariantsByProductIDs batch-fetches variants for multiple products using
 // GET /v3/catalog/variants?product_id:in=… (chunked for URL length).
 func (c *Client) ListVariantsByProductIDs(ctx context.Context, productIDs []int) ([]Variant, error) {

@@ -165,6 +165,14 @@ Keep these in sync in the same change:
 
 ## 10. Full Surface Check (D2C / B2B)
 
+**Scope:** This section is an **on-demand health/demo runbook**, not the default
+path for ordinary store requests. Ordinary ops follow the operator’s ask and
+[Playbook Scope Rules](./AGENT.md#playbook-scope-rules-enforced-for-every-checklist)
+in `docs/AGENT.md` — do not start §10 because a request overlaps one of its
+steps (e.g. “create companies” must not expand into the full B2B surface
+check). When borrowing technique from §10 for a narrower ask, take only the
+in-scope steps.
+
 A repeatable, on-demand, **MCP-only** capability review — every call goes through
 `discover_tools`/`execute_tool`, never a direct API call — that creates real
 sample data across every domain, exercises reads → previews → confirmed
@@ -185,7 +193,9 @@ There are two variants:
   standalone whenever B2B isn't in scope.
 - **§10.3 B2B Surface Check** — **extends** the D2C check with B2B Edition
   company/hierarchy/catalog-restriction/payment-method scenarios **and** the
-  commercial path quote → checkout → order → invoice → offline payment.
+  commercial path as **three optional stages** (quote→order, order→invoice,
+  invoice→payment) — invoke each stage only when in scope for the check;
+  do not treat them as one automatic pipeline.
   Always run §10.2 first (or confirm its artifacts already exist) — the B2B
   check reuses the D2C sample product and category rather than creating its
   own.
@@ -211,7 +221,10 @@ which channel(s) to target before any data is created** (§10.1).
   at the end of each variant (§10.2 step 10, §10.3 step 13). Don't delete
   anything without the operator's answer.
 - **Multi-storefront channel selection (required when MSF is enabled):** before
-  creating any sample data in §10.2 or §10.3, call `catalog/channels/list`.
+  creating any sample data in §10.2 or §10.3, call `catalog/channels/list`
+  (prefer `active_only: true` so terminated/deleted Catalyst channels do not
+  clutter the operator choice). Do **not** rediscover from
+  `discover_tools("")` when this path is already known.
   When the store has more than one active storefront channel
   (`multi_storefront_likely: true` or `active_storefront_channel_count > 1`),
   **ask the operator which storefront channel or channels the run should
@@ -231,9 +244,12 @@ which channel(s) to target before any data is created** (§10.1).
    applies (§10.1), `channel_id: <target channel id>` →
    `catalog/products/create` with an inline `variants` array (two option
    values, e.g. Size: Small/Large), `category_ids`/`brand_id` set, and when
-   MSF applies `channel_ids: [<target channel id>]` → verify via
-   `catalog/products/variants/list` → `catalog/products/metafields/set`
-   on the product.
+   MSF applies `channel_ids: [<target channel id>]`. Inline `images[].image_url`
+   values are HTTP-probed before create (non-2xx fails fast) — resolve public
+   URLs first (Wikimedia: `Special:FilePath/…` → final upload URL). Verify via
+   `catalog/products/variants/list` → prefer
+   `catalog/products/custom_fields/bulk_set` (or `metafields/set`) for product
+   metadata.
 2. **Customers** — `customers/groups/create` → `customers/create` in that
    group (when MSF applies, also set `origin_channel_id: <target channel id>`
    and `channel_ids: [<target channel id>]`) → `customers/addresses/create`
@@ -320,8 +336,9 @@ live-validated flow (group created *before* the company, not after).
    the operator should already have chosen the storefront channel before §10.2
    began (see §10.1). Re-use that same `channel_id` here — do **not** pick a
    different channel mid-run. Confirm it also appears in `b2b/channels/list`
-   (B2B-enabled storefronts only). On this POC store the live example target
-   was `MSF-B2BE` = channel `1741970`.
+   (B2B-enabled storefronts only). Use a concrete example from
+   `catalog/channels/list` / `b2b/channels/list` for the target store —
+   do not hardcode another environment's channel IDs in playbooks.
 2. **Category** — `catalog/categories/create` with `name: "Company Accounts"`
    and `channel_id: <target channel id>` so the category is created in that
    storefront's tree, not implicitly under the wrong storefront.
@@ -352,7 +369,11 @@ live-validated flow (group created *before* the company, not after).
    **`company_phone`** — required though undocumented in the tool schema,
    see `FU-8` — plus `admin_first_name`/`admin_last_name`/`admin_email`, plus
    **`bc_customer_id`** = the channel-scoped BC customer from step 5, plus
-   **`customer_group_id`** = the group from step 3) if creating fresh; use
+   **`customer_group_id`** = the group from step 3, plus MSF
+   **`origin_channel_id`** / **`channel_ids: [<target channel id>]`** so B2B
+   Edition Channel Access matches the intended storefront — omitting these
+   lets B2B apply platform defaults that can expand linked BC customers onto
+   other B2B-enabled channels) if creating fresh; use
    `b2b/companies/update` with the same `customer_group_id` if reassigning an
    existing company (Independent behavior allows reassignment — Dependent
    does not). Create also provisions the company's first user (role 0,
@@ -366,8 +387,9 @@ live-validated flow (group created *before* the company, not after).
    unsure, `b2b/companies/get` is the source of truth.
 7. **Create the subsidiary company with the same group** — `b2b/companies/create`
    for `MCP Test Company - Subsidiary` with the **same** `bc_customer_id`
-   pattern (subsidiary admin's BC customer from step 5) and the **same**
-   `customer_group_id` from step 3 (per the "shared" scoping decision — do
+   pattern (subsidiary admin's BC customer from step 5), the **same**
+   `customer_group_id` from step 3, and the **same** MSF
+   `origin_channel_id` / `channel_ids` (per the "shared" scoping decision — do
    not create a second category or group), then
    `b2b/companies/hierarchy/attach_parent` with
    `company_id` = subsidiary, `parent_company_id` = parent.
@@ -375,8 +397,10 @@ live-validated flow (group created *before* the company, not after).
    already has 1 admin user (role 0) from its create call in steps 6/7. Add
    the other two via `b2b/companies/users/bulk_create` (`users_json`, max 10
    per call) with `role: 1` (senior buyer) and `role: 2` (junior buyer),
-   and pass each row's **pre-created, channel-scoped** `bc_customer_id` from
-   step 5. One bulk-create call can cover both companies at once
+   each row's **pre-created, channel-scoped** `bc_customer_id` from
+   step 5, and per-row **`origin_channel_id` / `channel_ids`** matching the
+   target storefront (B2B Create Company User requires `channelIds`). One
+   bulk-create call can cover both companies at once
    (`company_id` varies per row), 6 users overall.
 9. **Restrict payment methods to Offline-only** — `b2b/payments/list` for
    the store-wide method registry; inspect each entry's `code`/`title` to
@@ -392,8 +416,10 @@ live-validated flow (group created *before* the company, not after).
    (`isEnabled: false`) anything else currently enabled (in one live run:
    store had `cheque` + a test gateway both enabled by default — disabled
    the gateway, kept `cheque`). Repeat for the subsidiary.
-10. **Quote → checkout → order** — exercise the commercial path on the
-    **parent** company (one quote is enough for the surface check):
+10. **Stage A — Quote → order** — exercise quote conversion on the
+    **parent** company (one quote is enough for the surface check). Stages
+    B/C are separate steps below; do not treat them as automatic continuations
+    outside this checklist.
     1. `b2b/quotes/create` with `quote_json` for the sample product on the
        target `channelId`, buyer `contactInfo` (must be an **object**), and
        shipping address using **`state` / `stateCode`** (not
@@ -404,61 +430,57 @@ live-validated flow (group created *before* the company, not after).
        items need **`productId`**, **`variantId`**, **`basePrice`**,
        **`offeredPrice`**, and **`discount`** as **numbers** (string prices
        and missing `variantId` have produced B2B 500s live — see FU-7). Set
-       `expiredAt` as **`MM/DD/YYYY`**. Set `userEmail` to an existing B2B
-       Control Panel system user / sales rep (e.g. the store admin email) —
-       a buyer email 422s; omitting it can also fail depending on store
-       config (see FU-8). Leave the quote **unordered** if you need to
-       verify Buyer Portal visibility first — once ordered, `companyId`
-       cannot be attached (`422 Quote has already been ordered`).
-    2. `b2b/quotes/shipping/rates` then `b2b/quotes/shipping/select` so the
-       quote has a shipping method before checkout (select returns a sparse
-       body — re-`get` the quote if you need confirmation).
-    3. `b2b/quotes/checkout` → capture `urls.cartId` (and the cart/checkout
-       URLs).
-    4. Complete checkout via the carts domain on that `cartId`:
-       `carts/cart/update` to set the buyer's **`customer_id`** (quote
-       checkout carts often arrive with `customer_id: 0` — required for B2B
-       company indexing, see `docs/B2B.md` "Order lifecycle") →
-       `carts/checkout/billing_address` → `carts/checkout/consignment_add` →
-       `carts/checkout/consignment_update` (select a shipping option) →
-       `carts/checkout/convert`. Record the BC `order_id`.
-    5. `orders/management/update_status` off **Incomplete** (e.g. to
-       **Awaiting Payment** / `status_id: 7`) — Incomplete orders are not
-       reliably invoiceable / B2B-visible. Optionally `b2b/orders/get`
-       with `bc_order_id` and wait briefly (~5–25s) until `companyId` is
-       populated before invoicing.
-    6. **`b2b/quotes/assign_to_order`** with `quote_id` + the BC
-       `order_id` from step 4 — **required on the MCP/API surface-check
-       path.** `b2b/quotes/checkout` only generates a cart + storefront
-       checkout URLs; completing that cart via Management API
-       `carts/checkout/convert` creates the BC order but does **not** mark
-       the quote Ordered or write `bcOrderId` on the quote. Live-confirmed
-       2026-07-22: after convert + status update the quote stayed status
-       **In Process (2)** with empty `bcOrderId`/`orderId` until
-       `POST /rfq/{quote_id}/ordered` (`assign_to_order`) ran. Buyer Portal
-       / storefront checkout via the generated `checkoutUrl`
-       (`isFromQuote=Y`) is the path that links natively (B2B frontend
-       calls GraphQL `quoteOrdered`); that path is out of scope for this
-       MCP-only checklist. After assign, re-`b2b/quotes/get` and confirm
-       status **Ordered (4)** and `bcOrderId` = the BC order id.
-11. **Invoice from order → offline payment** — continue the commercial path:
-    1. `b2b/invoices/create_from_order` with the BC `order_id` from step 10
-       (the tool resolves B2B Edition's internal order id automatically).
-       Record the invoice id and its `openBalance` / `originalBalance`.
-       (Fallback if `create_from_order` is unavailable for the order:
-       `b2b/invoices/create` with a full `invoice_json` — requires
-       `channelId`, and every address in `details.header` must include
-       `street2` even as `""`; see FU-8.)
-    2. `b2b/payment_records/create_offline` with `line_items_json` like
-       `[{"invoiceId":<id>,"amount":"<partial or full>"}]`, plus
-       `customer_id` = the **B2B company id** (string), `currency`, and a
-       memo. Prefer a **partial** amount first so verification can show
-       `status` flipping open → partially-paid and `openBalance`
-       decreasing.
+       `expiredAt` as **`MM/DD/YYYY`**. For USD stores, `"currency":"USD"`
+       is fine — the tool expands it to the object `POST /rfq` requires
+       (non-USD: pass a full currency object; see `docs/B2B.md` quirks).
+       Preview `currency` must be an **object**; if it remains a string,
+       restart the MCP server. You may omit `subtotal`/`grandTotal` — with
+       `productList` present the tool derives/corrects them from
+       `offeredPrice*quantity` (mismatched hand totals used to 422).
+       Set `userEmail` to an existing B2B Control Panel system user /
+       sales rep (e.g. the store admin email) — a buyer email 422s;
+       omitting it can also fail depending on store config (see FU-8).
+       Leave the quote **unordered** if you need to verify Buyer Portal
+       visibility first — once ordered, `companyId` cannot be attached
+       (`422 Quote has already been ordered`).
+    2. Prefer **`b2b/quotes/convert_to_order`** with that `quote_id` (and
+       optional `payment_method`, e.g. `"Check"`). Prefer **≤3–5**
+       `quote_ids` per call when converting many quotes — each id is a
+       multi-call pipeline and large batches may hit MCP client timeouts
+       (retries are safe: already-ordered quotes return
+       `already_converted`). One preview→confirm runs shipping select (if
+       needed), checkout cart, `customer_id` resolution, billing/consignment,
+       convert, status update (default `7` Awaiting Payment), and
+       `assign_to_order`. Checkout tax may change totals vs quote
+       `grandTotal`. Record the BC `order_id` from the response.
+       Re-`b2b/quotes/get` and confirm status **Ordered (4)** and
+       `bcOrderId` set.
+    3. **Manual fallback** (debugging only): `b2b/quotes/shipping/rates` →
+       `shipping/select` → `b2b/quotes/checkout` → `carts/cart/update`
+       (`customer_id`) → billing/consignment/convert →
+       `orders/management/update_status` → `b2b/quotes/assign_to_order`.
+       See `docs/B2B.md` "Order lifecycle" for why Incomplete + guest carts
+       fail B2B visibility.
+11. **Stage B then Stage C (optional, explicit)** — only when the surface
+    check includes invoicing / offline payment (this checklist does):
+    1. **Stage B:** Prefer `b2b/invoices/create_from_orders` with all BC
+       `order_ids` from step 10 (max 10; waits for B2B indexing + `companyId`
+       per order). Fall back to single `b2b/invoices/create_from_order` or raw
+       `b2b/invoices/create` (`invoice_json` requires `channelId`, and every
+       address in `details.header` must include `street2` even as `""`; see FU-8).
+    2. **Stage C:** `b2b/payment_records/create_offline` with
+       `line_items_json` containing **all** invoices for that company in one
+       array. Either pass explicit amounts or omit amounts and set
+       `pay_percent` (e.g. `50`) so the tool resolves dollars from each
+       invoice's `originalBalance` (shown in preview). Plus `customer_id` =
+       the **B2B company id** (string), `currency`, and a memo. Preview
+       reports `invoice_count`.
     3. Re-read: `b2b/invoices/get` (confirm balance/status) →
        `b2b/payment_records/get` (or `list`) → `b2b/receipts/list` /
        `b2b/receipts/lines/list_for_receipt` when a receipt appears for the
        payment.
+    Outside this checklist, **never continue to Stage B/C unless the operator
+    asked for that stage** (see `docs/B2B.md` composable playbooks).
 12. **Verify** — `b2b/companies/hierarchy/get` on the parent (should list the
    subsidiary, and the subsidiary's own `b2b/companies/get` should show
    `parent_company_id`) → `customers/groups/get` on the group ID from step 3
@@ -469,9 +491,10 @@ live-validated flow (group created *before* the company, not after).
    (confirm `origin_channel_id` / `channel_ids` point at the target
    storefront) →    `b2b/companies/payments/list` per company (only Offline
    methods enabled) → `b2b/quotes/get` on the quote from step 10 (status
-   Ordered / `bcOrderId` set **after** `assign_to_order` on the API path) →
-   `b2b/invoices/get` + payment/receipt reads from step 11 (openBalance
-   reduced; status partially-paid or completed).
+   Ordered / `bcOrderId` set after `convert_to_order` or manual
+   `assign_to_order`) → `b2b/invoices/get` + payment/receipt reads from
+   step 11 when Stages B/C were run (openBalance reduced; status
+   partially-paid or completed).
 13. **Decision point** — same as §10.2 step 10, scoped to all B2B artifacts
    created here: reverse dependency order for commercial artifacts first
    (payment record → receipt lines/receipt if deletable → invoice → order
