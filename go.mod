@@ -1,6 +1,6 @@
 module github.com/roel-c/bc-admin-mcp
 
-go 1.26.12
+go 1.27.5
 
 require (
 	github.com/mark3labs/mcp-go v1.8.0

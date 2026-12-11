@@ -91,7 +91,8 @@ golangci-lint run ./...        # installed via `make lint-install` (go install)
   and tool path (it enforces registration + discovery invariants).
 - **golangci-lint must be compiled with the repo's Go toolchain** (`go install`,
   as the Makefile and CI do) — the action's prebuilt binaries can fail to
-  typecheck newer Go sources.
+  typecheck newer Go sources. Use golangci-lint v2 (pinned in the Makefile);
+  v1.64.x cannot load Go 1.27 export data and reports bogus typecheck errors.
 
 ## 5. Rebuild the binary and reload the MCP
 

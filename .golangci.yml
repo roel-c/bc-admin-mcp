@@ -2,20 +2,41 @@
 #
 # The enabled set is pinned explicitly (rather than relying on the tool's
 # built-in defaults, which change between releases) so `make lint` produces the
-# same result on every machine and in CI. Tested with golangci-lint v1.64.x.
+# same result on every machine and in CI. Tested with golangci-lint v2.16.x.
+# (v1.64.x cannot load Go 1.27 export data, so v2 is required.)
+version: "2"
+
 run:
   timeout: 5m
   tests: true
 
 linters:
-  disable-all: true
+  default: none
   enable:
     - errcheck     # unchecked error returns — enforces our error-handling policy
     - govet        # same analyzers as `go vet`
-    - staticcheck  # correctness + deprecation checks (SA*)
-    - gosimple     # code simplifications (S*)
+    - staticcheck  # correctness (SA*) and simplifications (S*; was gosimple in v1)
     - ineffassign  # ineffectual assignments
     - unused       # unused funcs, vars, consts, types
+
+  settings:
+    staticcheck:
+      # v2 merges gosimple and stylecheck into staticcheck and turns on the
+      # style (ST*) and quick-fix (QF*) checks by default. Keep the v1 set:
+      # correctness + simplifications only.
+      checks:
+        - "SA*"
+        - "S1*"
+
+  exclusions:
+    generated: lax
+    # The presets reproduce golangci-lint v1's default exclusions
+    # (exclude-use-default), e.g. unchecked Close/Flush/print errors.
+    presets:
+      - comments
+      - common-false-positives
+      - legacy
+      - std-error-handling
 
 issues:
   # Show every finding rather than golangci-lint's default cap.
