@@ -83,6 +83,7 @@ go build ./...
 go vet ./...
 go test ./...
 golangci-lint run ./...        # installed via `make lint-install` (go install)
+govulncheck ./...              # installed via `make vuln-install` (go install)
 ```
 
 - Add/extend unit tests for each new tool (preview + confirm + a rejection
@@ -93,6 +94,9 @@ golangci-lint run ./...        # installed via `make lint-install` (go install)
   as the Makefile and CI do) — the action's prebuilt binaries can fail to
   typecheck newer Go sources. Use golangci-lint v2 (pinned in the Makefile);
   v1.64.x cannot load Go 1.27 export data and reports bogus typecheck errors.
+- **After changing the Go version in go.mod, run `make tools-install`.** Both
+  golangci-lint and govulncheck must be rebuilt with the new toolchain; older
+  binaries fail with typecheck or "package requires newer Go version" errors.
 
 ## 5. Rebuild the binary and reload the MCP
 

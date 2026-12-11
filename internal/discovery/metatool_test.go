@@ -292,3 +292,30 @@ func (s *MetaToolSuite) TestExecuteR4ToolBlocked() {
 	text := result.Content[0].(mcp.TextContent).Text
 	s.Contains(text, "forbidden")
 }
+
+// TestMetaToolAnnotations pins the client-facing hints: discover_tools is a
+// read-only local lookup, execute_tool may run destructive store writes.
+func (s *MetaToolSuite) TestMetaToolAnnotations() {
+	want := map[string]mcp.ToolAnnotation{
+		"discover_tools": {
+			ReadOnlyHint:    mcp.ToBoolPtr(true),
+			DestructiveHint: mcp.ToBoolPtr(false),
+			IdempotentHint:  mcp.ToBoolPtr(true),
+			OpenWorldHint:   mcp.ToBoolPtr(false),
+		},
+		"execute_tool": {
+			ReadOnlyHint:    mcp.ToBoolPtr(false),
+			DestructiveHint: mcp.ToBoolPtr(true),
+			IdempotentHint:  mcp.ToBoolPtr(false),
+			OpenWorldHint:   mcp.ToBoolPtr(true),
+		},
+	}
+
+	metaTools := s.registry.MetaTools(s.enforcer)
+	s.Require().Len(metaTools, len(want))
+	for _, st := range metaTools {
+		expected, ok := want[st.Tool.Name]
+		s.Require().True(ok, "unexpected meta tool %q", st.Tool.Name)
+		s.Equal(expected, st.Tool.Annotations, st.Tool.Name)
+	}
+}
