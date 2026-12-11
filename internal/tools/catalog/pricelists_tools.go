@@ -14,7 +14,9 @@ import (
 )
 
 const (
-	maxPriceListRecordUpsertRows = 100
+	// maxPriceListRecordUpsertRows is the API limit for PUT /pricelists/{id}/records
+	// (verified: 1000 accepted, 1001 returns 413).
+	maxPriceListRecordUpsertRows = 1000
 	maxPriceListAssignmentBatch  = 25
 	priceListPreviewSampleRows   = 5
 )
@@ -36,7 +38,8 @@ func (p *PriceLists) RegisterTools(reg *discovery.Registry) {
 		Tier:    middleware.TierR0,
 		Summary: "List price lists",
 		Description: "GET /v3/pricelists with optional filters and pagination. " +
-			"Price lists are catalog pricing overlays used by channel/customer-group assignment.",
+			"Price lists are catalog pricing overlays used by channel/customer-group assignment. " +
+			"Each row includes layers (cascading fallback lists in priority order; [] if none).",
 		Tool: mcp.NewTool("catalog_pricelists_list",
 			mcp.WithDescription("List price lists with optional ID/name/date filters."),
 			mcp.WithNumber("id", mcp.Description("Exact price list ID filter.")),
@@ -61,7 +64,7 @@ func (p *PriceLists) RegisterTools(reg *discovery.Registry) {
 		Path:        "catalog/pricelists/get",
 		Tier:        middleware.TierR0,
 		Summary:     "Get one price list",
-		Description: "GET /v3/pricelists/{price_list_id}.",
+		Description: "GET /v3/pricelists/{price_list_id}. Includes layers (fallback price lists, in priority order).",
 		Tool: mcp.NewTool("catalog_pricelists_get",
 			mcp.WithDescription("Fetch one price list by ID."),
 			mcp.WithNumber("price_list_id", mcp.Description("Price list ID."), mcp.Required()),
@@ -70,29 +73,47 @@ func (p *PriceLists) RegisterTools(reg *discovery.Registry) {
 	})
 
 	reg.RegisterTool(&discovery.ToolDef{
-		Path:        "catalog/pricelists/create",
-		Tier:        middleware.TierR1,
-		Summary:     "Create a price list",
-		Description: "POST /v3/pricelists. Preview first; pass confirmed=true to execute.",
+		Path:    "catalog/pricelists/create",
+		Tier:    middleware.TierR1,
+		Summary: "Create a price list",
+		Description: "POST /v3/pricelists. Optional layers = cascading fallback lists (max 5, evaluated in order). " +
+			"Preview first; pass confirmed=true to execute.",
 		Tool: mcp.NewTool("catalog_pricelists_create",
 			mcp.WithDescription("Create a price list. Preview first, then pass confirmed=true."),
 			mcp.WithString("name", mcp.Description("Unique price list name."), mcp.Required()),
 			mcp.WithBoolean("active", mcp.Description("Whether the list is active; defaults to true if omitted.")),
+			mcp.WithArray("layers",
+				mcp.Description("Cascading fallback price lists [{price_list_id}], max 5, evaluated in array order after this list. Only this primary list needs a customer group/channel assignment; fallback lists need none. Inclusive and exclusive-tax lists cannot be layered together."),
+				mcp.Items(map[string]any{
+					"type":       "object",
+					"properties": map[string]any{"price_list_id": map[string]any{"type": "number"}},
+					"required":   []string{"price_list_id"},
+				}),
+			),
 			mcp.WithBoolean("confirmed", mcp.Description("Set true after reviewing preview.")),
 		),
 		Handler: p.handleCreatePriceList,
 	})
 
 	reg.RegisterTool(&discovery.ToolDef{
-		Path:        "catalog/pricelists/update",
-		Tier:        middleware.TierR1,
-		Summary:     "Update a price list",
-		Description: "PUT /v3/pricelists/{price_list_id}. Fetches current state for preview; pass confirmed=true to apply.",
+		Path:    "catalog/pricelists/update",
+		Tier:    middleware.TierR2, // layers and active reprice the storefront for every assigned group
+		Summary: "Update a price list",
+		Description: "PUT /v3/pricelists/{price_list_id}. Fetches current state for preview; pass confirmed=true to apply. " +
+			"layers: omit = unchanged, [] = remove all, non-empty = replace the whole set.",
 		Tool: mcp.NewTool("catalog_pricelists_update",
-			mcp.WithDescription("Update a price list. Provide one or more patch fields; preview then confirmed=true."),
+			mcp.WithDescription("Update a price list. Provide one or more of name, active, layers; preview then confirmed=true."),
 			mcp.WithNumber("price_list_id", mcp.Description("Price list ID."), mcp.Required()),
 			mcp.WithString("name", mcp.Description("New price list name.")),
 			mcp.WithBoolean("active", mcp.Description("Set active state.")),
+			mcp.WithArray("layers",
+				mcp.Description("Cascading fallback lists [{price_list_id}], max 5, evaluated in array order. Omit to leave layers unchanged; [] removes all; a non-empty array REPLACES the whole set (lists not included are removed). null is rejected."),
+				mcp.Items(map[string]any{
+					"type":       "object",
+					"properties": map[string]any{"price_list_id": map[string]any{"type": "number"}},
+					"required":   []string{"price_list_id"},
+				}),
+			),
 			mcp.WithBoolean("confirmed", mcp.Description("Set true after reviewing preview.")),
 		),
 		Handler: p.handleUpdatePriceList,
@@ -102,7 +123,7 @@ func (p *PriceLists) RegisterTools(reg *discovery.Registry) {
 		Path:        "catalog/pricelists/delete",
 		Tier:        middleware.TierR3,
 		Summary:     "Delete a price list",
-		Description: "DELETE /v3/pricelists/{price_list_id}. Destructive; preview first then confirmed=true.",
+		Description: "DELETE /v3/pricelists/{price_list_id}. Destructive; preview lists any price lists that use it as a layer, then confirmed=true.",
 		Tool: mcp.NewTool("catalog_pricelists_delete",
 			mcp.WithDescription("Delete a price list by ID. Preview first; confirmed=true to execute."),
 			mcp.WithNumber("price_list_id", mcp.Description("Price list ID."), mcp.Required()),
@@ -140,7 +161,7 @@ func (p *PriceLists) RegisterTools(reg *discovery.Registry) {
 		Summary:     "Upsert records in one price list",
 		Description: "PUT /v3/pricelists/{price_list_id}/records. High-risk pricing write; preview first then confirmed=true.",
 		Tool: mcp.NewTool("catalog_pricelists_records_upsert",
-			mcp.WithDescription("Upsert price list records for one list. Max 100 rows per call. Preview then confirmed=true."),
+			mcp.WithDescription("Upsert price list records for one list. Max 1000 rows per call. Not atomic: valid rows are saved even when others fail, and a failure lists the failed rows. Preview then confirmed=true. For rows in several lists, use catalog/pricelists/records/upsert_cross_list."),
 			mcp.WithNumber("price_list_id", mcp.Description("Price list ID."), mcp.Required()),
 			mcp.WithArray("records",
 				mcp.Description("Record rows [{variant_id|sku, currency, price|sale_price|retail_price|map_price, bulk_pricing_tiers?}]."),
@@ -153,12 +174,14 @@ func (p *PriceLists) RegisterTools(reg *discovery.Registry) {
 	})
 
 	reg.RegisterTool(&discovery.ToolDef{
-		Path:        "catalog/pricelists/records/delete",
-		Tier:        middleware.TierR2,
-		Summary:     "Delete records in one price list",
-		Description: "DELETE /v3/pricelists/{price_list_id}/records with selectors. High-risk pricing write; preview first then confirmed=true.",
+		Path:    "catalog/pricelists/records/delete",
+		Tier:    middleware.TierR2,
+		Summary: "Delete records in one price list",
+		Description: "DELETE /v3/pricelists/{price_list_id}/records with selectors. " +
+			"The API's own names variant_id:in and sku:in are accepted as aliases of variant_ids and skus. " +
+			"High-risk pricing write; preview first then confirmed=true.",
 		Tool: mcp.NewTool("catalog_pricelists_records_delete",
-			mcp.WithDescription("Delete selected price records from one list. Requires variant_ids or skus."),
+			mcp.WithDescription("Delete selected price records from one list. Requires variant_ids or skus (aliases: variant_id:in, sku:in; do not send both forms of the same selector)."),
 			mcp.WithNumber("price_list_id", mcp.Description("Price list ID."), mcp.Required()),
 			mcp.WithArray("variant_ids", mcp.Description("Delete selector variant_id:in."), mcp.WithNumberItems()),
 			mcp.WithArray("skus", mcp.Description("Delete selector sku:in."), mcp.WithStringItems()),
@@ -239,6 +262,9 @@ func (p *PriceLists) RegisterTools(reg *discovery.Registry) {
 		),
 		Handler: p.handleDeletePriceListAssignments,
 	})
+
+	p.registerResolveTool(reg)
+	p.registerCrossListUpsertTool(reg)
 }
 
 func (p *PriceLists) handleListPriceLists(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -299,7 +325,7 @@ func (p *PriceLists) handleListPriceLists(ctx context.Context, request mcp.CallT
 	return toolJSON(map[string]any{
 		"total":       len(rows),
 		"price_lists": rows,
-		"filters": map[string]any{
+		"filters": shared.SetFilters(map[string]any{
 			"id":                params.ID,
 			"ids":               params.IDs,
 			"name":              params.Name,
@@ -314,7 +340,7 @@ func (p *PriceLists) handleListPriceLists(ctx context.Context, request mcp.CallT
 			"limit":             params.Limit,
 			"before":            params.Before,
 			"after":             params.After,
-		},
+		}),
 	})
 }
 
@@ -346,16 +372,42 @@ func (p *PriceLists) handleCreatePriceList(ctx context.Context, request mcp.Call
 		return toolError("%s", err.Error()), nil
 	}
 
-	preview := map[string]any{
-		"status":       "pending_confirmation",
-		"would_create": map[string]any{"name": name, "active": activeOrDefault(hasActive, active)},
-		"message":      "Review the new price list payload. Pass confirmed=true to execute.",
+	layers, hasLayers, err := parsePriceListLayers(args, 0)
+	if err != nil {
+		return toolError("%s", err.Error()), nil
+	}
+	var layerDetails []map[string]any
+	var warnings []string
+	if len(layers) > 0 {
+		layerDetails, warnings, err = p.describeLayers(ctx, layers)
+		if err != nil {
+			return toolError("%s", err.Error()), nil
+		}
+		if !activeOrDefault(hasActive, active) {
+			warnings = append(warnings, "the new price list is inactive: none of its layers are evaluated until it is activated")
+		}
+	}
+
+	wouldCreate := map[string]any{"name": name, "active": activeOrDefault(hasActive, active)}
+	if hasLayers {
+		wouldCreate["layers"] = layerIDs(layers)
 	}
 	if !middleware.IsConfirmed(request) {
+		preview := map[string]any{
+			"status":       "pending_confirmation",
+			"would_create": wouldCreate,
+			"message":      "Review the new price list payload. Pass confirmed=true to execute.",
+		}
+		if len(layerDetails) > 0 {
+			preview["layer_details"] = layerDetails
+		}
+		if len(warnings) > 0 {
+			preview["warnings"] = warnings
+		}
 		return toolJSON(preview)
 	}
 
-	payload := bigcommerce.PriceListCreate{Name: name}
+	payload := bigcommerce.PriceListCreate{Name: name, Layers: layers}
 	if hasActive {
 		payload.Active = &active
 	}
@@ -385,6 +437,7 @@ func (p *PriceLists) handleUpdatePriceList(ctx context.Context, request mcp.Call
 		"id":     current.ID,
 		"name":   current.Name,
 		"active": current.Active,
+		"layers": layerIDs(current.Layers),
 	}
 	patchFields := 0
 
@@ -407,17 +460,78 @@ func (p *PriceLists) handleUpdatePriceList(ctx context.Context, request mcp.Call
 		wouldApply["active"] = b
 		patchFields++
 	}
+	layers, hasLayers, err := parsePriceListLayers(args, priceListID)
+	if err != nil {
+		return toolError("%s", err.Error()), nil
+	}
+	var layerDetails []map[string]any
+	var warnings []string
+	var layersChange map[string]any
+	var allLists []bigcommerce.PriceList // fetched once for a layered preview: layer lookup + "is this a layer elsewhere"
+	if hasLayers {
+		if len(layers) > 0 && !middleware.IsConfirmed(request) {
+			if all, listErr := p.bc.ListPriceLists(ctx, bigcommerce.PriceListListParams{}); listErr == nil {
+				allLists = all
+				layerDetails, warnings, err = describeLayersFrom(all, layers)
+			} else {
+				warnings = []string{fmt.Sprintf("could not verify layer price lists: %v", listErr)}
+			}
+		} else {
+			layerDetails, warnings, err = p.describeLayers(ctx, layers)
+		}
+		if err != nil {
+			return toolError("%s", err.Error()), nil
+		}
+		payload.Layers = &layers
+		wouldApply["layers"] = layerIDs(layers)
+		layersChange = layerDiff(current.Layers, layers)
+		patchFields++
+		if removed, _ := layersChange["removed"].([]int); len(removed) > 0 && len(layers) > 0 {
+			warnings = append(warnings, fmt.Sprintf(
+				"a non-empty layers array replaces the whole set: layer(s) %v will be removed because they are not listed", removed))
+		}
+	}
 	if patchFields == 0 {
-		return toolError("at least one of name or active is required for update"), nil
+		return toolError("at least one of name, active, or layers is required for update"), nil
+	}
+
+	effectiveActive := current.Active
+	if payload.Active != nil {
+		effectiveActive = *payload.Active
+	}
+	finalLayers := current.Layers
+	if hasLayers {
+		finalLayers = layers
+	}
+	if (hasLayers || payload.Active != nil) && !effectiveActive && len(finalLayers) > 0 {
+		warnings = append(warnings, "the primary price list is inactive: none of its layers are evaluated")
 	}
 
 	if !middleware.IsConfirmed(request) {
-		return toolJSON(map[string]any{
+		if allLists != nil {
+			if users := layerUsers(allLists, priceListID); len(users) > 0 {
+				ids := make([]int, 0, len(users))
+				for _, u := range users {
+					ids = append(ids, u.ID)
+				}
+				warnings = append(warnings, fmt.Sprintf(
+					"this price list is itself a layer of price list(s) %v; nested layers are NOT evaluated, so the layers set here will be ignored when it is used as a fallback", ids))
+			}
+		}
+		preview := map[string]any{
 			"status":      "pending_confirmation",
 			"price_list":  current,
 			"would_apply": wouldApply,
 			"message":     "Review the update diff. Pass confirmed=true to execute.",
-		})
+		}
+		if layersChange != nil {
+			preview["layers_change"] = layersChange
+			preview["layer_details"] = layerDetails
+		}
+		if len(warnings) > 0 {
+			preview["warnings"] = warnings
+		}
+		return toolJSON(preview)
 	}
 
 	updated, err := p.bc.UpdatePriceList(ctx, priceListID, payload)
@@ -443,11 +557,25 @@ func (p *PriceLists) handleDeletePriceList(ctx context.Context, request mcp.Call
 	}
 
 	if !middleware.IsConfirmed(request) {
-		return toolJSON(map[string]any{
+		preview := map[string]any{
 			"status":     "pending_confirmation",
 			"price_list": current,
 			"message":    fmt.Sprintf("Will delete price list %d (%q). Pass confirmed=true to execute.", current.ID, current.Name),
-		})
+		}
+		users, usageErr := p.priceListsUsingAsLayer(ctx, priceListID)
+		switch {
+		case usageErr != nil:
+			preview["layer_usage_check"] = fmt.Sprintf("could not check whether other lists use this one as a layer: %v", usageErr)
+		case len(users) > 0:
+			usedBy := make([]map[string]any, 0, len(users))
+			for _, u := range users {
+				usedBy = append(usedBy, map[string]any{"id": u.ID, "name": u.Name, "active": u.Active})
+			}
+			preview["used_as_layer_by"] = usedBy
+			preview["warning"] = fmt.Sprintf(
+				"This list is a fallback layer of %d other price list(s). BigCommerce deletes it without error and silently removes it from their layers, changing the prices those lists resolve.", len(users))
+		}
+		return toolJSON(preview)
 	}
 
 	if err := p.bc.DeletePriceList(ctx, priceListID); err != nil {
@@ -545,6 +673,9 @@ func (p *PriceLists) handleUpsertPriceListRecords(ctx context.Context, request m
 	}
 
 	if err := p.bc.UpsertPriceListRecords(ctx, priceListID, records); err != nil {
+		if failure, ok := bigcommerce.ParsePartialBulkFailure(err); ok {
+			return toolJSON(recordUpsertFailureResult(priceListID, records, failure))
+		}
 		return toolError("upsert price list records: %v", err), nil
 	}
 	return toolJSON(map[string]any{
@@ -562,28 +693,44 @@ func (p *PriceLists) handleDeletePriceListRecords(ctx context.Context, request m
 		return toolError("%s", err.Error()), nil
 	}
 	var params bigcommerce.PriceListRecordDeleteParams
-	if params.VariantIDs, err = readOptionalPositiveIntArray(args, "variant_ids"); err != nil {
+	variantKey, err := selectorKey(args, "variant_ids", "variant_id:in")
+	if err != nil {
 		return toolError("%s", err.Error()), nil
 	}
-	if params.SKUs, err = readOptionalStringArray(args, "skus"); err != nil {
+	if params.VariantIDs, err = readOptionalPositiveIntArray(args, variantKey); err != nil {
+		return toolError("%s", err.Error()), nil
+	}
+	skuKey, err := selectorKey(args, "skus", "sku:in")
+	if err != nil {
+		return toolError("%s", err.Error()), nil
+	}
+	if params.SKUs, err = readOptionalStringArray(args, skuKey); err != nil {
 		return toolError("%s", err.Error()), nil
 	}
 	if params.Currency, _, err = readOptionalTrimmedString(args, "currency"); err != nil {
 		return toolError("%s", err.Error()), nil
 	}
 	if len(params.VariantIDs) == 0 && len(params.SKUs) == 0 {
-		return toolError("at least one of variant_ids or skus is required"), nil
+		return toolError("at least one of variant_ids (variant_id:in) or skus (sku:in) is required"), nil
 	}
 
 	if !middleware.IsConfirmed(request) {
+		selectors := map[string]any{}
+		if len(params.VariantIDs) > 0 {
+			selectors["variant_ids"] = params.VariantIDs
+		}
+		if len(params.SKUs) > 0 {
+			selectors["skus"] = params.SKUs
+		}
+		if params.Currency != "" {
+			selectors["currency"] = params.Currency
+		} else {
+			selectors["currency"] = "all"
+		}
 		return toolJSON(map[string]any{
 			"status":        "pending_confirmation",
 			"price_list_id": priceListID,
-			"selectors": map[string]any{
-				"variant_ids": params.VariantIDs,
-				"skus":        params.SKUs,
-				"currency":    params.Currency,
-			},
+			"selectors":     selectors,
 			"message": "Will delete selected price list records. Pass confirmed=true to execute.",
 		})
 	}
@@ -749,13 +896,13 @@ func (p *PriceLists) handleDeletePriceListAssignments(ctx context.Context, reque
 	if !middleware.IsConfirmed(request) {
 		return toolJSON(map[string]any{
 			"status": "pending_confirmation",
-			"filters": map[string]any{
+			"filters": shared.SetFilters(map[string]any{
 				"id":                params.ID,
 				"price_list_id":     params.PriceListID,
 				"customer_group_id": params.CustomerGroupID,
 				"channel_id":        params.ChannelID,
 				"channel_ids":       params.ChannelIDs,
-			},
+			}),
 			"message": "Will delete matching price list assignments. Pass confirmed=true to execute.",
 		})
 	}
@@ -812,6 +959,10 @@ func parsePriceListRecordRow(obj map[string]any, idx int) (bigcommerce.PriceList
 	}
 	if !hasVariant && row.SKU == "" {
 		return row, fmt.Errorf("records[%d] must include variant_id or sku", idx)
+	}
+	if hasVariant && row.SKU != "" {
+		// BigCommerce rejects the row (422 "cannot both be set").
+		return row, fmt.Errorf("records[%d]: give variant_id or sku, not both", idx)
 	}
 
 	curRaw, ok := obj["currency"]

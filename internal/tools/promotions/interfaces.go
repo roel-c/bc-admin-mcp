@@ -30,6 +30,16 @@ type BigCommercePromotionsAPI interface {
 	DeleteCouponCodes(ctx context.Context, promotionID int, ids []int) error
 	GenerateCouponCodes(ctx context.Context, promotionID int, req bigcommerce.CodeGenRequest) (*bigcommerce.CodeGenResult, error)
 
+	FindCouponCodes(ctx context.Context, code string) ([]bigcommerce.CouponCode, error)
+	DeleteCouponCodeByCode(ctx context.Context, code string) error
+	RescheduleCouponCodes(ctx context.Context, promotionID int, ids []int, schedule *bigcommerce.CouponCodeSchedule) error
+	ImportCouponCodes(ctx context.Context, promotionID int, fileName string, csv []byte) (*bigcommerce.PromotionTask, error)
+
+	// Promotion lifecycle and tasks.
+	ArchivePromotions(ctx context.Context, ids []int) error
+	UnarchivePromotions(ctx context.Context, ids []int) error
+	GetLatestPromotionTask(ctx context.Context) (*bigcommerce.PromotionTask, error)
+
 	// Store-wide promotion settings (slice 3).
 	GetPromotionSettings(ctx context.Context) (*bigcommerce.PromotionSettings, error)
 	UpdatePromotionSettings(ctx context.Context, payload bigcommerce.PromotionSettings) (*bigcommerce.PromotionSettings, error)

@@ -21,6 +21,22 @@ func ToolError(format string, args ...any) *mcp.CallToolResult {
 	}
 }
 
+// ToolErrorJSON returns data as a JSON payload flagged as an error. Unlike
+// ToolError it does not truncate, so callers must bound the payload size
+// themselves (e.g. a capped list of validation errors).
+func ToolErrorJSON(data any) *mcp.CallToolResult {
+	raw, err := json.Marshal(data)
+	if err != nil {
+		return ToolError("failed to marshal error response: %v", err)
+	}
+	return &mcp.CallToolResult{
+		IsError: true,
+		Content: []mcp.Content{
+			mcp.TextContent{Type: "text", Text: string(raw)},
+		},
+	}
+}
+
 // ToolJSON marshals data and returns it as a CallToolResult text payload.
 // Compact JSON is used intentionally to minimise token consumption.
 func ToolJSON(data any) (*mcp.CallToolResult, error) {

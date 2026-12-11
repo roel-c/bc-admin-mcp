@@ -105,6 +105,24 @@ func (s *AutomaticPromotionsSuite) TestListHardPinsAutomaticAndForwardsFilters()
 	s.Equal("automatic", filters["redemption_type"])
 }
 
+func (s *AutomaticPromotionsSuite) TestListForwardsIsFeatured() {
+	s.mockBC.EXPECT().
+		SearchPromotions(gomock.Any(), gomock.Any()).
+		DoAndReturn(func(_ context.Context, p bigcommerce.PromotionListParams) ([]bigcommerce.Promotion, error) {
+			s.Require().NotNil(p.IsFeatured)
+			s.True(*p.IsFeatured)
+			return nil, nil
+		})
+	res, err := s.call("marketing/promotions/automatic/list", map[string]any{"is_featured": true})
+	s.NoError(err)
+	s.False(res.IsError)
+
+	res, err = s.call("marketing/promotions/automatic/list", map[string]any{"is_featured": "yes"})
+	s.NoError(err)
+	s.True(res.IsError)
+	s.Contains(textOf(res), "is_featured must be a boolean")
+}
+
 func (s *AutomaticPromotionsSuite) TestListFiltersOutCouponEntriesDefensively() {
 	s.mockBC.EXPECT().
 		SearchPromotions(gomock.Any(), gomock.Any()).
@@ -364,7 +382,7 @@ func savedPromotion() *bigcommerce.Promotion {
 		},
 		map[string]any{
 			"action": map[string]any{
-				"shipping": map[string]any{"free_shipping": true},
+				"shipping": map[string]any{"zone_ids": "*"},
 			},
 			"apply_once": false,
 			"stop":       false,
@@ -470,7 +488,7 @@ func (s *AutomaticPromotionsSuite) TestUpdateRulesPatchOutOfRange() {
 	res, err := s.call("marketing/promotions/automatic/update", map[string]any{
 		"promotion_id": float64(100),
 		"rules_patch": []any{
-			map[string]any{"index": float64(99), "replace_with": map[string]any{"action": map[string]any{"shipping": map[string]any{"free_shipping": true}}}},
+			map[string]any{"index": float64(99), "replace_with": map[string]any{"action": map[string]any{"shipping": map[string]any{"zone_ids": "*"}}}},
 		},
 	})
 	s.NoError(err)
@@ -548,6 +566,27 @@ func (s *AutomaticPromotionsSuite) TestUpdateExecutesOnConfirm() {
 	s.NoError(err)
 	data := s.parseJSON(res)
 	s.Equal("updated", data["status"])
+}
+
+// is_archived is read-only; a fetched promotion's flag must not be PUT back.
+func (s *AutomaticPromotionsSuite) TestUpdateDropsReadOnlyIsArchived() {
+	p := savedPromotion()
+	no := false
+	p.IsArchived = &no
+	s.mockBC.EXPECT().GetPromotion(gomock.Any(), 100).Return(p, nil)
+	s.mockBC.EXPECT().
+		UpdatePromotion(gomock.Any(), 100, gomock.Any()).
+		DoAndReturn(func(_ context.Context, _ int, body json.RawMessage) (*bigcommerce.Promotion, error) {
+			var m map[string]any
+			s.Require().NoError(json.Unmarshal(body, &m))
+			s.NotContains(m, "is_archived")
+			return &bigcommerce.Promotion{ID: 100}, nil
+		})
+	res, err := s.call("marketing/promotions/automatic/update", map[string]any{
+		"promotion_id": float64(100), "patch": map[string]any{"name": "Renamed"}, "confirmed": true,
+	})
+	s.NoError(err)
+	s.False(res.IsError, textOf(res))
 }
 
 // ---------------------------------------------------------------------------

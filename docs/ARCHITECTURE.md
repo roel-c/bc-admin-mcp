@@ -86,7 +86,7 @@ This server solves all three through progressive disclosure, use-case-driven too
 │  │                Tool Handlers (internal/tools/*)               │   │
 │  │                                                               │   │
 │  │  catalog/   — products, categories, brands, variants, MSF,    │   │
-│  │               price lists (use-case tools, preview→confirm)   │   │
+│  │               localization (GraphQL), price lists             │   │
 │  │  orders/    — management, shipments, payments, refunds        │   │
 │  │  customers/ — records, groups, segments, settings, consent    │   │
 │  │  marketing/ — automatic + coupon promotions and settings      │   │
@@ -380,6 +380,8 @@ The auth middleware layer (`internal/middleware/`) is designed to be pluggable:
 | `internal/bigcommerce/channels.go` | ~95 | `ListStoreChannels`, `GetStoreChannel`, `UpdateStoreChannel` — GET/PUT /v3/channels (Management API); `StoreChannelUpdate` type |
 | `internal/bigcommerce/webhooks.go` | ~130 | `ListWebhooks`, `GetWebhook`, `GetWebhookEvents`, `CreateWebhook`, `UpdateWebhook`, `DeleteWebhook` — full CRUD for GET/POST/PUT/DELETE /v3/hooks; `Webhook`, `WebhookEvent`, `WebhookCreate`, `WebhookUpdate` types |
 | `internal/bigcommerce/carts.go` | ~330 | Cart client: create/get/update/delete, item add/update/remove, redirect URLs, cart metafields; `Cart`, `CartCreate`, `CartUpdate`, line-item types |
+| `internal/bigcommerce/pricelists.go` | ~520 | Price list, record and assignment client methods; `ParsePartialBulkFailure` for non-atomic records PUT 422s |
+| `internal/bigcommerce/pricing.go` | ~80 | `GetPricingProducts` — POST /v3/pricing/products (≤ 25 items) |
 | `internal/bigcommerce/checkouts.go` | ~220 | Checkout client: get, coupon apply/remove, billing address set/update, consignment add/update, convert-to-order; `Checkout`, `CheckoutAddressInput`, consignment types |
 | `internal/bigcommerce/b2b_client.go` | ~370 | `B2BClient` for api-b2b.bigcommerce.com (unified `X-Auth-Token` + `X-Store-Hash`); throttle, retry, offset pagination; `b2bUnmarshalSingle`/`b2bUnmarshalList` envelope helpers; `B2BPostMultipart` for file uploads |
 | `internal/bigcommerce/b2b_companies.go` | ~610 | B2B company/user/address/attachment types and CRUD methods, extra-field configs, catalog assignment (Phase B1) |
@@ -430,7 +432,7 @@ The auth middleware layer (`internal/middleware/`) is designed to be pluggable:
 | `internal/tools/catalog/categories_assignments.go` | ~180 | Additive `assign_categories` and filter-based `unassign_categories` (R2) with caps (`product_ids ≤ 100`, `category_ids ≤ 50`, pairs ≤ 500) |
 | `internal/tools/catalog/brands.go` | ~495 | Brand list/get/create/update (preview→confirm on writes) |
 | `internal/tools/catalog/brands_metafields.go` | ~325 | Brand metafield list, set (upsert), delete (shared `metafield_*` core) |
-| `internal/tools/catalog/variants_global.go` | ~285 | Global variant list + batch update MCP handlers (`catalog/variants/list`, `bulk_update`) |
+| `internal/tools/catalog/variants_global.go` | ~330 | Global variant list + batch update MCP handlers (`catalog/variants/list`, `bulk_update`) |
 | `internal/tools/catalog/channel_tools.go` | ~320 | `catalog/channels/list` (+ `active_only`), `get`, `update` (R2 preview→confirm), `category_trees`; delegates listing tools; `validChannelStatuses` |
 | `internal/tools/webhooks/webhook_tools.go` | ~310 | `webhooks/list|get|events` (R0), `webhooks/create|update` (R1 preview→confirm), `webhooks/delete` (R3); `parseHeadersJSON` helper; HTTPS destination validation |
 | `internal/tools/webhooks/interfaces.go` | ~25 | `WebhooksAPI` consumer-side interface + compile-time check |
@@ -453,7 +455,11 @@ The auth middleware layer (`internal/middleware/`) is designed to be pluggable:
 | `internal/tools/b2b/interfaces.go` | ~150 | `B2BCompanyAPI` consumer-side interface (all Phase A/B methods) + compile-time check |
 | `internal/tools/shared/` | ~40 | Shared `ToolError` / `ToolJSON` response builders used across newer domains |
 | `internal/tools/catalog/channel_listings_tools.go` | ~370 | `catalog/channels/listings/list`, `create`, `update` (GET/POST/PUT listings) |
-| `internal/tools/catalog/pricelists_tools.go` | ~1,080 | `catalog/pricelists/*`, `catalog/pricelists/records/*`, `catalog/pricelists/assignments/*` handlers (preview→confirm for R1+) |
+| `internal/tools/catalog/pricelists_tools.go` | ~1,220 | `catalog/pricelists/*`, `catalog/pricelists/records/*`, `catalog/pricelists/assignments/*` handlers (preview→confirm for R1+) |
+| `internal/tools/catalog/pricelists_layers.go` | ~190 | Layer parsing/validation, layer descriptions and inactive/nested warnings, "used as a layer by" scan |
+| `internal/tools/catalog/pricelists_records.go` | ~120 | Records upsert partial-failure result (bounded `failed[]`, shared by per-list and cross-list upserts) and selector alias lookup |
+| `internal/tools/catalog/pricelists_records_batch.go` | ~200 | `catalog/pricelists/records/upsert_cross_list`: cross-list `PUT /v3/pricelists/records` with per-list preview |
+| `internal/tools/catalog/pricelists_resolve.go` | ~430 | `catalog/pricelists/resolve`: Pricing API call plus assignment/layer candidate attribution |
 | `internal/tools/catalog/metafield_shared.go` | ~370 | Shared catalog metafields: `MetafieldResourceOps`, list/upsert/delete MCP helpers, `metafieldUpsertExecute` (single execution path for confirmed tool + bulk upserts), `metafieldResolveIDByNamespaceKey`, product/variant/category/brand op factories |
 | `internal/tools/catalog/metafield_shared.go`/`metafield_permissions.go` | ~40 | Shared metafield permission-set defaults and validation |
 | `internal/tools/catalog/list_filter_helpers.go` | ~45 | Shared list/search helpers: `list_all`, BC filter vs data-param detection |
@@ -523,8 +529,8 @@ catalog/                    — Product catalog: products, categories, brands, v
   catalog/variants/         — Global variant list (GET) and batch update (PUT); product CRUD under catalog/products/variants
   catalog/channels/         — Management GET/PUT /v3/channels (storefront IDs, MSF awareness, name/status updates)
     catalog/channels/listings/ — Channel product listings: list, create (POST), update (PUT)
-  catalog/pricelists/       — Price list CRUD
-    catalog/pricelists/records/ — Price record list/upsert/delete for one price list
+  catalog/pricelists/       — Price list CRUD, incl. cascading `layers` (fallback lists, max 5); `resolve` = Pricing API price + source attribution
+    catalog/pricelists/records/ — Price record list/upsert/delete for one price list; upsert_cross_list for rows across lists
     catalog/pricelists/assignments/ — Assignment list/create_batch/upsert/delete
 customers/                  — Customer-domain operations: records, groups, attributes, settings, consent, segmentation
   customers/groups/         — V2 customer groups CRUD
@@ -647,7 +653,7 @@ b2b/                        — (Gated by BC_B2B_ENABLED) B2B Edition: companies
 
 8. **Hardcoded base URL**: `https://api.bigcommerce.com/stores` is correct for all current BigCommerce environments. Sandbox stores use the same base URL with a different store hash.
 
-9. **No GraphQL support**: The BC API reference notes that GraphQL Admin API is expanding and may replace some multi-REST-call patterns. This is deferred until specific use cases require it.
+9. **Typed GraphQL Admin only (localization)**: Catalog localization tools (`catalog/localization/*`) use fixed GraphQL Admin queries/mutations via `Client.DoGraphQL`. There is **no** raw GraphQL passthrough tool — agents pass numeric IDs and field maps; the server builds global IDs and documents. Broader GraphQL Admin coverage remains deferred until a use case requires it.
 
 10. **`Client.Close()` lifecycle**: The client uses `time.NewTicker` for throttling; `Close()` stops the ticker. Long-lived deployments should ensure shutdown paths call `Close()` when client instances are retired (today the process exits with the server, so impact is low).
 

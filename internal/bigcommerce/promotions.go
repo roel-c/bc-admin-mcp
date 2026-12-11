@@ -1,6 +1,7 @@
 package bigcommerce
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -97,6 +98,9 @@ func buildPromotionListQuery(p PromotionListParams) string {
 			ids = append(ids, strconv.Itoa(id))
 		}
 		vals.Set("channels", strings.Join(ids, ","))
+	}
+	if p.IsFeatured != nil {
+		vals.Set("is_featured", strconv.FormatBool(*p.IsFeatured))
 	}
 	if p.Sort != "" {
 		vals.Set("sort", p.Sort)
@@ -205,6 +209,72 @@ func (c *Client) UpdatePromotionSettings(ctx context.Context, payload PromotionS
 	var env promotionSettingsEnvelope
 	if err := json.Unmarshal(body, &env); err != nil {
 		return nil, fmt.Errorf("parse update promotion settings response: %w", err)
+	}
+	return &env.Data, nil
+}
+
+// ArchivePromotions archives promotions via POST /v3/promotions/archive
+// (body: array of ids, 204 on success). Archiving a coupon promotion deletes
+// all of its codes asynchronously, and archiving removes a promotion from the
+// featured list.
+func (c *Client) ArchivePromotions(ctx context.Context, ids []int) error {
+	if err := checkPositiveIDs(ids, "promotion"); err != nil {
+		return err
+	}
+	if _, err := c.Post(ctx, "promotions/archive", ids); err != nil {
+		return fmt.Errorf("archive promotions: %w", err)
+	}
+	return nil
+}
+
+// UnarchivePromotions restores archived promotions via
+// POST /v3/promotions/unarchive. Restored promotions go to the bottom of the
+// priority list.
+func (c *Client) UnarchivePromotions(ctx context.Context, ids []int) error {
+	if err := checkPositiveIDs(ids, "promotion"); err != nil {
+		return err
+	}
+	if _, err := c.Post(ctx, "promotions/unarchive", ids); err != nil {
+		return fmt.Errorf("unarchive promotions: %w", err)
+	}
+	return nil
+}
+
+func checkPositiveIDs(ids []int, kind string) error {
+	if len(ids) == 0 {
+		return fmt.Errorf("no %s ids provided", kind)
+	}
+	for _, id := range ids {
+		if id <= 0 {
+			return fmt.Errorf("%s id must be positive: %d", kind, id)
+		}
+	}
+	return nil
+}
+
+// promotionTaskEnvelope is the V3 response shape for a promotion task.
+type promotionTaskEnvelope struct {
+	Data PromotionTask `json:"data"`
+}
+
+// GetLatestPromotionTask reads the store's latest promotion task via
+// GET /v3/promotions/latest-task. It returns (nil, nil) when the store has no
+// task (BigCommerce answers 204, e.g. after the 7-day expiry).
+func (c *Client) GetLatestPromotionTask(ctx context.Context) (*PromotionTask, error) {
+	body, err := c.Get(ctx, "promotions/latest-task")
+	if err != nil {
+		return nil, fmt.Errorf("get latest promotion task: %w", err)
+	}
+	return decodePromotionTask(body)
+}
+
+func decodePromotionTask(body []byte) (*PromotionTask, error) {
+	if len(bytes.TrimSpace(body)) == 0 {
+		return nil, nil
+	}
+	var env promotionTaskEnvelope
+	if err := json.Unmarshal(body, &env); err != nil {
+		return nil, fmt.Errorf("parse promotion task response: %w", err)
 	}
 	return &env.Data, nil
 }
