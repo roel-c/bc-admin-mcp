@@ -73,6 +73,7 @@ func (a *AutomaticPromotions) RegisterTools(reg *discovery.Registry) {
 			mcp.WithString("currency_code", mcp.Description("Filter by transactional currency (e.g. USD).")),
 			mcp.WithString("status", mcp.Description("ENABLED | DISABLED | INVALID.")),
 			mcp.WithArray("channels", mcp.Description("Channel ids to include."), mcp.Items(map[string]any{"type": "integer"})),
+			mcp.WithBoolean("is_featured", mcp.Description("true = only featured promotions (max 5 per store); false = only non-featured.")),
 			mcp.WithString("sort", mcp.Description("Sort field: id | name | priority | start_date.")),
 			mcp.WithString("direction", mcp.Description("Sort direction: asc | desc.")),
 			mcp.WithNumber("page", mcp.Description("Page number (default 1).")),
@@ -100,7 +101,7 @@ func (a *AutomaticPromotions) RegisterTools(reg *discovery.Registry) {
 		Description: fmt.Sprintf("POST /v3/promotions with redemption_type forced to AUTOMATIC. "+
 			"Pass the full promotion as 'promotion' (object). Shape is validated locally before posting "+
 			"(rules required, action one-of, condition tree, item matchers, notifications, customer.group_ids "+
-			"vs excluded_group_ids mutual exclusion). Soft-warn surfaces when the store already has ≥%d ENABLED "+
+			"vs excluded_group_ids mutual exclusion). "+ruleShapeHelp+"Soft-warn surfaces when the store already has ≥%d ENABLED "+
 			"promotions (BC recommends < %d). R2 high-risk: preview shows the resolved payload, %d-rule warning "+
 			"if applicable; pass confirmed=true to execute.",
 			activePromotionsSoftWarnAt, activePromotionsSoftWarnAt, rulesPerPromotionSoftWarn,
@@ -191,6 +192,13 @@ func (a *AutomaticPromotions) handleList(ctx context.Context, request mcp.CallTo
 	}
 	if s, ok := readOptionalString(args, "status"); ok {
 		params.Status = s
+	}
+	if v, ok := args["is_featured"]; ok && v != nil {
+		b, ok := v.(bool)
+		if !ok {
+			return shared.ToolError("is_featured must be a boolean"), nil
+		}
+		params.IsFeatured = &b
 	}
 	if s, ok := readOptionalString(args, "sort"); ok {
 		if _, ok := validSortFields[s]; !ok {
@@ -494,6 +502,7 @@ func promotionToMap(p *bigcommerce.Promotion) (map[string]any, error) {
 	delete(m, "id")
 	delete(m, "current_uses")
 	delete(m, "created_from")
+	delete(m, "is_archived")
 	return m, nil
 }
 

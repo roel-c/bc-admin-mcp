@@ -29,8 +29,12 @@ Point your MCP client at the built binary via [`scripts/launch-mcp.sh`](./script
 (recommended — loads `.env`) or see [Integration with Cursor](#integration-with-cursor)
 for `.cursor/mcp.json` examples. Then, from the client:
 
-1. **`discover_tools("")`** — see the live category roots (`catalog`, `orders`, `customers`, `marketing`, `inventory`, `storefront`, `webhooks`, `carts`, plus `b2b` when enabled).
-2. **`discover_tools("<path>")`** — drill down (e.g. `"catalog"` → `"catalog/products"`) until you see tool stubs with a `tier`.
+1. **Known path or search** — call `execute_tool` with a playbook path, or
+   `discover_tools` with `query` (e.g. `"channels"`) / a deep-link path.
+2. **`discover_tools("")`** — only when exploring: live roots (`catalog`,
+   `orders`, `customers`, `marketing`, `inventory`, `storefront`, `webhooks`,
+   `carts`, plus `b2b` when enabled). Drill with `discover_tools("<path>")`
+   until you see tool stubs with a `tier`.
 3. **`execute_tool`** — run one, with the full path and its arguments nested under `arguments`:
    ```json
    {
@@ -49,7 +53,7 @@ Not every doc here needs to be read up front. Use this table to find the right o
 | Doc | Read this if... |
 |---|---|
 | **This README** | You're setting up or operating the server |
-| **[docs/AGENT.md](./docs/AGENT.md)** | You're an agent/LLM calling tools — operating rules, safety, tiers, response format; Script Manager frontend injection points to an external Stencil guide |
+| **[docs/AGENT.md](./docs/AGENT.md)** | You're an agent/LLM calling tools — operating rules, **Playbook Scope Rules**, safety, tiers, response format; Script Manager frontend injection points to an external Stencil guide |
 | **[docs/DEVELOPMENT.md](./docs/DEVELOPMENT.md)** | You need exact numeric caps, OAuth scopes, or tier policy |
 | **[docs/B2B.md](./docs/B2B.md)** | You're using or extending the B2B Edition tools |
 | **[docs/WORKFLOW.md](./docs/WORKFLOW.md)** | You're adding a new tool/endpoint (contributor cadence) |
@@ -61,7 +65,7 @@ Not every doc here needs to be read up front. Use this table to find the right o
 
 This server uses **progressive disclosure** to minimize token consumption and maximize LLM accuracy. Instead of registering all BigCommerce tools upfront (~40,000+ tokens), only two meta-tools are exposed:
 
-- **`discover_tools`** — Navigate a hierarchical tree of available tool categories
+- **`discover_tools`** — Navigate or search the tool hierarchy (`path` and/or `query`)
 - **`execute_tool`** — Execute any tool by its full path with arguments
 
 This reduces initial token usage to ~600 tokens (a 60-100x reduction) and keeps the LLM focused on only the tools relevant to the current task.
@@ -119,7 +123,7 @@ cd bc-admin-mcp
 
 ### Prerequisites
 
-- Go **1.26.5** or newer (see `go.mod`; older toolchains include known standard-library vulnerabilities)
+- Go **1.26.12** or newer (see `go.mod`; older toolchains include known standard-library vulnerabilities)
 - BigCommerce API credentials (Store Hash + Auth Token)
 
 ### Configuration
@@ -255,7 +259,8 @@ A human-browsable snapshot of every tool path, for skimming without a running se
 | `catalog/products/options/update` | R1 | Update option name, sort order, or values |
 | `catalog/products/options/delete` | R2 | Delete an option (removes dependent variants) |
 | `catalog/products/variants/list` | R0 | List variants with details |
-| `catalog/products/variants/create` | R1 | Create a variant with option value mapping |
+| `catalog/products/variants/create` | R1 | Create a variant with option value mapping; `option_values` may use `option_display_name`+`label` (server resolves to `option_id`/`id`) or pass IDs directly |
+| `catalog/products/variants/create_batch` | R1 | Create up to **50** variants on one product under one preview→confirm (sequential POSTs; name or ID `option_values`; `partial_success` on mixed results) |
 | `catalog/products/variants/update` | R1 | Update variant fields |
 | `catalog/products/variants/delete` | R2 | Delete a variant |
 | `catalog/products/variants/metafields/list` | R0 | List metafields on a variant (product: `product_id` / `sku` / `product_name`; variant: `variant_id` or `variant_sku`) |
@@ -268,6 +273,7 @@ A human-browsable snapshot of every tool path, for skimming without a running se
 | `catalog/products/custom_fields/list` | R0 | List custom fields |
 | `catalog/products/custom_fields/create` | R1 | Always **create** a new custom field (never upserts) — use when you need multiple fields with the same name; otherwise prefer `custom_fields/set` |
 | `catalog/products/custom_fields/set` | R1 | Upsert a custom field by name |
+| `catalog/products/custom_fields/bulk_set` | R1 | Upsert up to 20 custom fields on one product (`fields_json`; sequential create/update under one preview→confirm) |
 | `catalog/products/custom_fields/delete` | R2 | Delete a custom field |
 | `catalog/products/modifiers/list` | R0 | List modifiers |
 | `catalog/products/modifiers/create` | R1 | Create a modifier |
@@ -280,6 +286,7 @@ A human-browsable snapshot of every tool path, for skimming without a running se
 | `catalog/categories/list` | R0 | Filter search with `list_all` mode for full catalog dump (optional **`channel_id`** for MSF — resolves `tree_id` server-side) |
 | `catalog/categories/get` | R0 | Single category by ID |
 | `catalog/categories/create` | R1 | Create with name-based parent resolution (no numeric IDs needed); optional **`channel_id`** or **`tree_id`** for MSF |
+| `catalog/categories/bulk_create` | R1 | Create a category tree in one call (`categories_json` nested `children` or flat `ref`/`parent_ref`); auto hierarchical `url.path` (optional `url_path` override); rejects sibling name dupes and within-payload URL collisions before POST; level-by-level `POST /v3/catalog/trees/categories` (chunks of 50); max **100** nodes / depth **8**; optional MSF `channel_id`/`tree_id`; preview → confirm; `partial_success` on mid-tree failure |
 | `catalog/categories/bulk_update` | R1 | Batch update name, description, SEO, visibility, sort order |
 | `catalog/categories/products` | R0 | List products belonging to a category (by ID or name) with price/SKU summaries |
 | `catalog/categories/seo_audit` | R0 | Scan categories for missing `page_title`, `meta_description`, or `search_keywords` |
@@ -300,23 +307,41 @@ A human-browsable snapshot of every tool path, for skimming without a running se
 | `catalog/brands/metafields/list` | R0 | List metafields on a brand (`brand_id` or exact `brand_name`) |
 | `catalog/brands/metafields/set` | R1 | Upsert metafield by namespace+key; default `permission_set` **write**; preview → confirm |
 | `catalog/brands/metafields/delete` | R1 | Delete by `metafield_id` or namespace+key; preview → confirm |
-| `catalog/variants/list` | R0 | Global variant search (`GET /v3/catalog/variants`): `product_id` / `product_ids` (max 100), `variant_id` / `variant_ids` (max 100), `sku`, `sku_like`, optional `sort`, or `list_all` |
+| `catalog/variants/list` | R0 | Global variant search (`GET /v3/catalog/variants`): `product_id` / `product_ids` (max 100), `variant_id` / `variant_ids` (max 100), `sku`, `sku_like`, optional `sort`, or `list_all`; one page per call (`limit` default 50, max 250; `page`), with `total`, `has_more` and `next_page` |
 | `catalog/variants/bulk_update` | R2 | Batch `PUT /v3/catalog/variants`: `updates` array (max **200** rows, ≥1 field per row besides `variant_id`); server chunks by **10**; preview → confirm |
-| `catalog/channels/list` | R0 | `GET /v3/channels` — channels for the connected store; optional `type` / `status`; response includes `multi_storefront_likely` (needs **`store_channel_settings`** on the API account) |
+| `catalog/channels/list` | R0 | `GET /v3/channels` — channels for the connected store; optional `type` / `status` / `active_only` (working storefronts); response includes `multi_storefront_likely` (needs **`store_channel_settings`** on the API account) |
 | `catalog/channels/get` | R0 | `GET /v3/channels/{id}` — full details for one channel (name, platform, type, status, timestamps); scope **`store_channel_settings_read_only`** |
 | `catalog/channels/update` | R2 | `PUT /v3/channels/{id}` — update channel `name` and/or `status` (preview → **`confirmed`**); valid statuses: active, inactive, connected, disconnected, prelaunch; scope **`store_channel_settings`** |
 | `catalog/channels/category_trees` | R0 | `GET /v3/catalog/trees` — category trees (optional **`channel_id`** → `channel_id:in` for MSF); needs **Products** scope (`store_v2_products_read_only` or `store_v2_products`) |
 | `catalog/channels/listings/list` | R0 | `GET .../channels/{id}/listings` — optional **`product_ids`** filter; cursor pagination (up to 2000 rows); **`store_channel_listings_read_only`** or modify scope |
 | `catalog/channels/listings/create` | R1 | `POST` — **`listings_json`** array (max 10 listings; BC requires **variants** per row); preview → **`confirmed`**; **`store_channel_listings`** |
 | `catalog/channels/listings/update` | R2 | `PUT` — same JSON limits; each row needs **listing_id** (from list); preview → **`confirmed`** |
-| `catalog/pricelists/list` | R0 | `GET /v3/pricelists` with optional id/name/date filters and offset/cursor pagination |
-| `catalog/pricelists/get` | R0 | `GET /v3/pricelists/{price_list_id}` |
-| `catalog/pricelists/create` | R1 | `POST /v3/pricelists` (`name`, optional `active`); preview → confirm |
-| `catalog/pricelists/update` | R1 | Fetch-merge-`PUT /v3/pricelists/{price_list_id}`; preview diff → confirm |
-| `catalog/pricelists/delete` | R3 | Destructive `DELETE /v3/pricelists/{price_list_id}`; preview → confirm |
+| `catalog/localization/locales/list` | R0 | GraphQL Admin — list channel locales; optional `include_supported` for platform locale codes (max 5 locales/channel) |
+| `catalog/localization/locales/add` | R1 | GraphQL Admin `locale.addLocale` — add locale (`code`, optional `status`); preview → **`confirmed`** |
+| `catalog/localization/locales/update` | R1 | GraphQL Admin `locale.updateLocale` — update `status` / `is_default`; preview → **`confirmed`** |
+| `catalog/localization/locales/delete` | R2 | GraphQL Admin `locale.deleteLocale` — delete non-default locale; preview → **`confirmed`** |
+| `catalog/localization/overrides/get` | R0 | GraphQL Admin — get MSF product locale/channel PDP overlays (`product_id` + `channel_id` + `locale`) |
+| `catalog/localization/overrides/set` | R1 | GraphQL Admin — set PDP overlays (name/description/SEO/URL/storefront/preorder/`is_featured`); preview → **`confirmed`** |
+| `catalog/localization/overrides/remove` | R1 | GraphQL Admin — clear override groups (`basic`, `seo`, `url`, `storefront`, `preorder`, `featured`); preview → **`confirmed`** |
+| `catalog/localization/overrides/options/get` | R0 | GraphQL Admin — get variant-option display name/value overlays for a channel locale |
+| `catalog/localization/overrides/options/set` | R1 | GraphQL Admin — set dropdown option label overlays; preview → **`confirmed`** |
+| `catalog/localization/overrides/options/remove` | R1 | GraphQL Admin — clear option label overlays; preview → **`confirmed`** |
+| `catalog/localization/overrides/custom_fields/get` | R0 | GraphQL Admin — get custom-field name/value/visibility overlays for a channel locale |
+| `catalog/localization/overrides/custom_fields/set` | R1 | GraphQL Admin — set custom-field channel-locale overlays (global values unchanged); preview → **`confirmed`** |
+| `catalog/localization/overrides/custom_fields/remove` | R1 | GraphQL Admin — clear custom-field overlays (`NAME`/`VALUE`/`IS_VISIBLE`); preview → **`confirmed`** |
+| `catalog/localization/translations/list` | R0 | GraphQL Admin — list catalog translations (`PRODUCTS`/`CATEGORIES`/`BRANDS`/options/custom fields); page ≤ 50; needs **Store Translations** scope |
+| `catalog/localization/translations/update` | R1 | GraphQL Admin — upsert translations on non-default locales (≤ 20 entities); preview → **`confirmed`** |
+| `catalog/localization/translations/delete` | R1 | GraphQL Admin — delete translation fields on non-default locales (≤ 20 resources); preview → **`confirmed`** |
+| `catalog/pricelists/list` | R0 | `GET /v3/pricelists` with optional id/name/date filters and offset/cursor pagination; each row includes `layers` |
+| `catalog/pricelists/get` | R0 | `GET /v3/pricelists/{price_list_id}` (includes `layers`) |
+| `catalog/pricelists/create` | R1 | `POST /v3/pricelists` (`name`, optional `active`, optional `layers` — cascading fallback lists, max 5); preview → confirm |
+| `catalog/pricelists/update` | R2 | Fetch-merge-`PUT /v3/pricelists/{price_list_id}` (`name`, `active`, `layers`: omit = unchanged, `[]` = clear, non-empty = replace set); preview diff → confirm |
+| `catalog/pricelists/delete` | R3 | Destructive `DELETE /v3/pricelists/{price_list_id}`; preview lists price lists that use it as a layer; confirm |
+| `catalog/pricelists/resolve` | R0 | Read-only: Pricing API (`POST /v3/pricing/products`) price for up to 25 variants in a channel/customer-group/currency context, attributed to the primary list, a fallback layer, or the catalog |
 | `catalog/pricelists/records/list` | R0 | `GET /v3/pricelists/{price_list_id}/records` with variant/product/SKU/currency filters and offset/cursor pagination |
-| `catalog/pricelists/records/upsert` | R2 | `PUT /v3/pricelists/{price_list_id}/records` (max **100** rows/tool call); preview → confirm; serial write policy |
-| `catalog/pricelists/records/delete` | R2 | Selector-based `DELETE /v3/pricelists/{price_list_id}/records` (requires `variant_ids` or `skus`); preview → confirm |
+| `catalog/pricelists/records/upsert` | R2 | `PUT /v3/pricelists/{price_list_id}/records` (max **1000** rows/tool call, the API limit); preview → confirm; serial write policy; not atomic — a failure reports rows saved and the failed row indices |
+| `catalog/pricelists/records/upsert_cross_list` | R2 | `PUT /v3/pricelists/records`: rows for several price lists in one call, each with its own `price_list_id` (max **1000** rows, the API limit). Preview lists each target list with its row count and warns on unknown lists and duplicate rows; not atomic, so a failure returns `partial_success`/`failed` with `failed[]` by index and price list; one request per store at a time |
+| `catalog/pricelists/records/delete` | R2 | Selector-based `DELETE /v3/pricelists/{price_list_id}/records` (requires `variant_ids` or `skus`, optional `currency`; the API names `variant_id:in` / `sku:in` are accepted as aliases); preview → confirm |
 | `catalog/pricelists/assignments/list` | R0 | `GET /v3/pricelists/assignments` with id/price_list/customer_group/channel filters and offset/cursor pagination |
 | `catalog/pricelists/assignments/create_batch` | R2 | `POST /v3/pricelists/assignments` (max **25** rows/tool call); preview → confirm |
 | `catalog/pricelists/assignments/upsert` | R2 | `PUT /v3/pricelists/{price_list_id}/assignments` for one customer-group + channel tuple; preview → confirm |
@@ -359,10 +384,10 @@ A human-browsable snapshot of every tool path, for skimming without a running se
 | `inventory/locations/metafields/list` | R0 | `GET /v3/inventory/locations/{location_id}/metafields` with optional page/limit |
 | `inventory/locations/metafields/set` | R1 | Upsert by `namespace` + `key` via `POST/PUT /v3/inventory/locations/{location_id}/metafields`; preview → confirm |
 | `inventory/locations/metafields/delete` | R1 | Delete by `metafield_id` or `namespace` + `key`; preview → confirm |
-| `inventory/locations/items/list` | R0 | `GET /v3/inventory/locations/{location_id}/items` (includes `qty_backordered`, `settings.backorder_limit`) |
+| `inventory/locations/items/list` | R0 | `GET /v3/inventory/locations/{location_id}/items` (includes `qty_backordered`, `settings.backorder_limit`). Backorder messages are listed once in `backorder_messages`, and each location's `settings.backorder_message_id` refers to one. |
 | `inventory/locations/items/update` | R2 | `PUT /v3/inventory/locations/{location_id}/items` with `settings[]` (e.g. `backorder_limit`); max 10 rows; preview → confirm |
-| `inventory/items/list` | R0 | `GET /v3/inventory/items` with optional `location_ids`, `product_ids`, `variant_ids`, `skus`; requires a filter or `list_all=true`; returns backorder fields |
-| `inventory/items/get` | R0 | Inventory for one variant via list filter (includes per-location `qty_backordered` / `backorder_limit`) |
+| `inventory/items/list` | R0 | `GET /v3/inventory/items` with optional `location_ids`, `product_ids`, `variant_ids`, `skus`; requires a filter or `list_all=true`; returns backorder fields. Backorder messages are listed once in `backorder_messages`, and each location's `settings.backorder_message_id` refers to one. |
+| `inventory/items/get` | R0 | Inventory for one variant via list filter (includes per-location `qty_backordered` / `backorder_limit`). Backorder messages are listed once in `backorder_messages`, and each location's `settings.backorder_message_id` refers to one. |
 | `inventory/items/update_batch` | R2 | `PUT /v3/inventory/items` using caller-supplied `update` payload (`items[]` or `data[]`, max 10 rows); preview → confirm; use `locations/items/update` for `backorder_limit` |
 | `inventory/adjustments/absolute` | R2 | `PUT /v3/inventory/adjustments/absolute` for up to 10 rows; identity = `variant_id` \| `product_id` \| `sku`; optional `quantity` / `qty_backordered`; preview → confirm |
 | `inventory/adjustments/relative` | R2 | `POST /v3/inventory/adjustments/relative` for up to 10 rows; same identity rules; optional `quantity` / `qty_backordered` deltas; preview → confirm |
@@ -414,7 +439,7 @@ A human-browsable snapshot of every tool path, for skimming without a running se
 | `customers/shopper_profiles/create` | R1 | POST batch (≤50; deduped); accepts `customer_ids` or `profiles_batch=[{customer_id}]`; duplicates 409 (1:1 profile↔customer); preview → confirm |
 | `customers/shopper_profiles/delete` | R2 | DELETE `id:in` (≤40); deletes profile **and all of its segment memberships** (customer record unaffected); preview → confirm |
 | `customers/shopper_profiles/list_segments` | R0 | GET `/v3/shopper-profiles/{id}/segments` |
-| `marketing/promotions/automatic/list` | R0 | GET `/v3/promotions` with `redemption_type` hard-pinned to `automatic` (defensively filters out COUPON entries from older stores). Sort/direction/channel filters validated. |
+| `marketing/promotions/automatic/list` | R0 | GET `/v3/promotions` with `redemption_type` hard-pinned to `automatic` (defensively filters out COUPON entries from older stores). Sort/direction/channel filters validated; `is_featured` filters featured promotions. |
 | `marketing/promotions/automatic/get` | R0 | GET `/v3/promotions/{id}`; refuses to return COUPON promotions (points at the coupon subtree) |
 | `marketing/promotions/automatic/create` | R2 | POST single promotion. `redemption_type` overridden to AUTOMATIC. Deep validation (rules/actions/conditions/item-matchers/notifications/customer/status/currency_code). Soft-warn at ≥100 ENABLED promotions or >10 rules. Preview → confirm |
 | `marketing/promotions/automatic/update` | R2 | Fetch-merge-PUT. `patch` overrides top-level scalars; `patch.rules` replaces in full (warns); `rules_patch=[{index, replace_with}]` for positional rule edits. Read-only fields rejected. Refuses COUPON promotions. Preview → confirm |
@@ -426,10 +451,17 @@ A human-browsable snapshot of every tool path, for skimming without a running se
 | `marketing/promotions/coupon/update` | R2 | Fetch-merge-PUT, same merge / `rules_patch` semantics as automatic/update. Refuses on AUTOMATIC. Coupon cross-field validation runs on the merged document. Preview → confirm |
 | `marketing/promotions/coupon/set_status` | R2 | ENABLED/DISABLED toggle for coupon promotions. Refuses on AUTOMATIC. Preview → confirm |
 | `marketing/promotions/coupon/delete` | R3 | DELETE `?id:in=…` (≤40 ids/call). Preview surfaces attached-codes count + sample (best-effort first page). Optional `delete_codes_first=true` cascades through attached codes (chunked, ≤1000 per promotion) before the promotion delete. 422 with hint points at both the manual codes-delete path and the cascade flag. Preview → confirm |
-| `marketing/promotions/coupon/codes/list` | R0 | GET `/v3/promotions/{id}/codes`; **cursor-paginated** via `before`/`after`; surfaces `has_more` and the cursor |
+| `marketing/promotions/coupon/codes/list` | R0 | GET `/v3/promotions/{id}/codes`; **cursor-paginated** via `before`/`after`; surfaces `has_more` and the cursor. Filters: `code`, `valid_from_min`, `valid_until_max` (RFC3339 or Unix seconds) |
+| `marketing/promotions/coupon/codes/find` | R0 | GET `/v3/promotions/codes?code=…` — looks one code up store-wide; returns it with its `promotion_id` |
 | `marketing/promotions/coupon/codes/create_single` | R1 | POST `/codes`. Charset validation client-side (letters/numbers/spaces/underscores/hyphens, ≤50 chars). Pre-flights parent (refuses on AUTOMATIC). Surfaces parent-`max_uses`-overrides-code warning. **Codes are immutable — delete and recreate to "edit"**. Preview → confirm |
-| `marketing/promotions/coupon/codes/generate_bulk` | R2 | POST `/codegen`. Pre-flights parent's `coupon_type=BULK`; refuses on SINGLE. `batch_size` capped at **250** (BC max); `length` validated 6..16; `format ∈ NUMBERS\|LETTERS\|ALPHANUMERIC`. Response sample truncated to 5 codes plus `generated_count`. Preview → confirm |
+| `marketing/promotions/coupon/codes/generate_bulk` | R2 | POST `/codegen`. Pre-flights parent's `coupon_type=BULK`; refuses on SINGLE. `batch_size` capped at **250** (BC max); `code_length` validated 6..16 (random part only); `prefix`/`suffix` ≤20 chars of `A-Z0-9_-`; `delimiter` `_` or `-`; `exclude_characters`; optional per-batch `schedule`. Total code length ≤50. The generated codes are returned in `codes` (BigCommerce returns them inline from `/codegen`). The old `format` argument was never supported by BigCommerce and is now rejected; `length`/`separator` remain as aliases for `code_length`/`delimiter`. Preview → confirm |
 | `marketing/promotions/coupon/codes/delete` | R3 | DELETE `?id:in=…` (≤40 ids/call). Use this before `coupon/delete` on a promotion with attached codes, or to clean up after a `generate_bulk` run. Preview → confirm |
+| `marketing/promotions/coupon/codes/delete_by_code` | R3 | DELETE `/v3/promotions/codes?code=…`. Preview looks the code up and shows its promotion; reports `not_found` instead of a no-op delete. Preview → confirm |
+| `marketing/promotions/coupon/codes/reschedule` | R2 | PUT `/reschedulecodes`. Sets `schedule={valid_from, valid_until}` or resets (`clear_schedule=true`) on ≤**250** codes of a BULK promotion; atomic. Window checked locally against the promotion's dates. Preview → confirm |
+| `marketing/promotions/coupon/codes/import` | R2 | POST `/import-codes` (multipart). CSV inline (`csv`) or from `BC_UPLOAD_DIR` (`file_path`, ≤20 MB). Every row validated locally (exact header, 5 columns, code charset, limits, RFC3339 windows inside the promotion's dates); repeated codes flagged. Import runs in the background — follow it with `latest_task`. Preview → confirm |
+| `marketing/promotions/archive` | R3 | POST `/v3/promotions/archive` (≤40 ids). Either redemption type. **Coupon promotions lose all their codes** (deleted in the background, not restored by unarchive); removes featured status. Preview flags coupon promotions → confirm |
+| `marketing/promotions/unarchive` | R2 | POST `/v3/promotions/unarchive` (≤40 ids). Restored promotions go to the bottom of the priority list. Preview → confirm |
+| `marketing/promotions/latest_task` | R0 | GET `/v3/promotions/latest-task` — the store's single latest task (coupon code import): status, counts, `failure_details`; `status=none` after the 7-day expiry |
 | `marketing/promotions/settings/get` | R0 | GET `/v3/promotions/settings`; returns the four global policy flags (`zero_price` trigger, custom-price eligibility, coupon-count cap, original-price calculation mode) plus notes about Enterprise-only multi-coupon behavior |
 | `marketing/promotions/settings/update` | R2 | Fetch-merge-PUT on `/v3/promotions/settings`. Type-checks booleans; validates `number_of_coupons_allowed_at_checkout ∈ 1..5`; warns (warn-only) when setting coupon count >1 (Enterprise-only); returns `noop` when patch equals current; preview → confirm |
 | `webhooks/list` | R0 | `GET /v3/hooks` — list all webhook registrations; optional `scope`, `is_active`, `channel_id` filters; scope **`store_v2_information_read_only`** |
@@ -471,22 +503,25 @@ The `b2b/` root only registers when `BC_B2B_ENABLED=true`; it reuses the existin
 |-----------|------|-------------|
 | `b2b/companies/list` | R0 | List companies; filter by status/name/email |
 | `b2b/companies/get` | R0 | Company details by ID |
-| `b2b/companies/create` | R1 | Create company + initial admin user; optional `customer_group_id` (Independent Companies behavior only); preview → **`confirmed`** |
+| `b2b/companies/create` | R1 | Create company + initial admin user; optional `customer_group_id` (Independent Companies behavior only); optional MSF `origin_channel_id`/`channel_ids`; preview → **`confirmed`** |
+| `b2b/companies/bulk_create` | R1 | Create up to 10 companies in one call (`companies_json`); preview → **`confirmed`** |
+| `b2b/companies/bulk_update` | R2 | Update profile fields on up to 10 companies (`companies_json`); preview looks up each company; **`confirmed`** |
 | `b2b/companies/update` | R1 | Update company profile fields, including reassigning `customer_group_id`; preview → **`confirmed`** |
 | `b2b/companies/set_status` | R2 | Approve, reject, or deactivate a company; preview → **`confirmed`** |
 | `b2b/companies/delete` | R3 | Permanently delete company, all users, and (by default) their linked BC customer accounts (`delete_bc_customers=false` to keep); preview → **`confirmed`** |
 | `b2b/companies/extra_fields` | R0 | List company extra-field (custom field) definitions |
 | `b2b/companies/update_catalog` | R2 | Assign a price list/catalog to a company; preview → **`confirmed`** |
-| `b2b/companies/users/list` | R0 | List buyer users; filter by company/role/email |
+| `b2b/companies/users/list` | R0 | List buyer users; filter by company/role/email; enriches `bc_customer_id` when B2B omits it |
 | `b2b/companies/users/get` | R0 | Get one user by B2B user ID (includes extra fields) |
 | `b2b/companies/users/get_by_customer` | R0 | Resolve the B2B user from a BigCommerce customer ID |
-| `b2b/companies/users/create` | R1 | Create buyer user (0=admin, 1=senior, 2=junior); preview → **`confirmed`** |
+| `b2b/companies/users/create` | R1 | Create buyer user (0=admin, 1=senior, 2=junior); optional MSF `origin_channel_id`/`channel_ids`; preview → **`confirmed`** |
 | `b2b/companies/users/bulk_create` | R1 | Create up to 10 users in one call; preview → **`confirmed`** |
 | `b2b/companies/users/update` | R1 | Update user name, phone, or role; preview → **`confirmed`** |
 | `b2b/companies/users/delete` | R2 | Remove user from the buyer portal; preview → **`confirmed`** |
 | `b2b/companies/users/extra_fields` | R0 | List user extra-field definitions |
 | `b2b/companies/addresses/list` | R0 | List company addresses; filter by billing/shipping/country |
 | `b2b/companies/addresses/create` | R1 | Add an address to a company; preview → **`confirmed`** |
+| `b2b/companies/addresses/bulk_create` | R1 | Create up to 10 addresses across companies (`addresses_json`); `country_code` required outside the US; preview → **`confirmed`** |
 | `b2b/companies/addresses/update` | R1 | Full PUT update of a company address; preview → **`confirmed`** |
 | `b2b/companies/addresses/delete` | R2 | Remove a company address; preview → **`confirmed`** |
 | `b2b/companies/attachments/list` | R0 | List a company's file attachments |
@@ -502,28 +537,31 @@ The `b2b/` root only registers when `BC_B2B_ENABLED=true`; it reuses the existin
 | `b2b/companies/hierarchy/attach_parent` | R1 | Set a parent above a company; preview → **`confirmed`** |
 | `b2b/companies/hierarchy/detach_subsidiary` | R2 | Remove a subsidiary's parent link; preview → **`confirmed`** |
 | `b2b/channels/list` \| `get` | R0 | List storefront channels / get one by BigCommerce channel ID |
+| `b2b/orders/list` | R0 | One page of orders with B2B data (company, PO, extra fields); filter by company, dates, channels; returns `total_count` / `next_offset` |
 | `b2b/orders/get` | R0 | B2B view of an order (PO number, company, extra fields) by BC order ID |
 | `b2b/orders/update` | R1 | Set an order's PO number / extra fields; preview → **`confirmed`** |
 | `b2b/orders/assign_customer_orders` | R2 | Attach a buyer's historical orders to their company; preview → **`confirmed`** |
 | `b2b/orders/reassign` | R2 | Reassign orders by customer group (Dependent-behavior stores only); preview → **`confirmed`** |
 | `b2b/orders/extra_fields` | R0 | List order extra-field definitions |
 | `b2b/quotes/list` \| `get` \| `extra_fields` | R0 | List / get full detail / extra-field definitions for sales quotes |
-| `b2b/quotes/create` \| `update` | R1 | Create / update a quote (`quote_json`); preview → **`confirmed`** |
+| `b2b/quotes/create` \| `update` | R1 | Create / update a quote (`quote_json`); `currency` may be `"USD"` (expanded) or a full object; money fields rounded to 2 decimals; preview → **`confirmed`** |
 | `b2b/quotes/delete` | R3 | Permanently delete a quote (use `update` with `status=archived` to hide); preview → **`confirmed`** |
 | `b2b/quotes/checkout` | R1 | Generate cart/checkout URLs for a quote; preview → **`confirmed`** |
+| `b2b/quotes/convert_to_order` | R2 | Convert up to 10 quotes → orders (prefer ≤3–5/call); shipping/checkout/customer/consignment/convert/status/assign; already-ordered → `already_converted`; stops before invoice/payment; `partial_success`; preview → **`confirmed`** |
 | `b2b/quotes/assign_to_order` | R2 | Associate an existing order with a quote; preview → **`confirmed`** |
 | `b2b/quotes/pdf_export` | R0 | Backend-detail PDF download link for a quote |
+| `b2b/quotes/send_email` | R3 | Email a quote to its buyer with a built-in template (optional PDF, CC); preview shows recipients → **`confirmed`** |
 | `b2b/quotes/shipping/rates` \| `custom_methods` | R0 | Available shipping rates / store-wide custom shipping methods |
 | `b2b/quotes/shipping/select` | R1 | Assign a shipping rate to a quote; preview → **`confirmed`** |
 | `b2b/quotes/shipping/remove` | R2 | Clear a quote's shipping rate; preview → **`confirmed`** |
 | `b2b/invoices/list` \| `get` \| `download_pdf` \| `extra_fields` | R0 | Invoice reads (served from a distinct `/ip` base URL) |
-| `b2b/invoices/create` \| `create_from_order` \| `update` | R2 | Create from raw JSON / from an existing order / update; preview → **`confirmed`** |
+| `b2b/invoices/create` \| `create_from_order` \| `create_from_orders` \| `update` | R2 | Create from raw JSON / from one or many existing orders (batch max 10) / update; waits for B2B order indexing; preview → **`confirmed`** |
 | `b2b/invoices/delete` | R3 | Permanently delete an invoice; preview → **`confirmed`** |
 | `b2b/receipts/list` \| `get` | R0 | Payment receipt reads |
 | `b2b/receipts/lines/list_all` \| `list_for_receipt` \| `get` | R0 | Receipt line-item reads |
 | `b2b/receipts/delete` \| `lines/delete` | R3 / R2 | Permanently delete a receipt / a single receipt line; preview → **`confirmed`** |
 | `b2b/payment_records/list` \| `get` \| `transactions` \| `operations` | R0 | Reads for payments logged against invoices (`/ip` base URL) |
-| `b2b/payment_records/create_offline` \| `update_offline` \| `perform_operation` \| `update_processing_status` | R2 | Log/update an offline payment, run an operation, or set processing status; preview → **`confirmed`** |
+| `b2b/payment_records/create_offline` \| `update_offline` \| `perform_operation` \| `update_processing_status` | R2 | Log/update an offline payment (**batch multiple invoices** in one `line_items_json`; optional `pay_percent` fills missing amounts from `originalBalance`), run an operation, or set processing status; preview → **`confirmed`** |
 | `b2b/payment_records/delete` | R3 | Permanently delete a payment record; preview → **`confirmed`** |
 | `b2b/payments/list` \| `active_methods` | R0 | Store-wide payment method definitions / cross-company active methods |
 | `b2b/companies/payments/list` \| `update` | R0 / R2 | A company's payment methods and enabled state / enable-disable; preview → **`confirmed`** |

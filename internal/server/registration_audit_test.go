@@ -170,6 +170,70 @@ func TestFullRegistrationR1PlusToolsExposeConfirmedParameter(t *testing.T) {
 	}
 }
 
+func TestFullRegistrationCatalogLocalizationSubtreeIsFullyRegistered(t *testing.T) {
+	reg := discovery.NewRegistry()
+	registerCategories(reg, false)
+	cfg := testBigCommerceConfig()
+	bc := bigcommerce.NewClient(cfg, slog.Default())
+	t.Cleanup(func() { bc.Close() })
+	cache := session.NewStore(cfg.CacheTTL)
+	registerTools(reg, bc, nil, cache)
+
+	requiredCategories := []string{
+		"catalog/localization",
+		"catalog/localization/locales",
+		"catalog/localization/overrides",
+		"catalog/localization/overrides/options",
+		"catalog/localization/overrides/custom_fields",
+		"catalog/localization/translations",
+	}
+	for _, cat := range requiredCategories {
+		require.True(t, reg.HasCategory(cat), "missing required category %q", cat)
+	}
+
+	requiredTools := []string{
+		"catalog/localization/locales/list",
+		"catalog/localization/locales/add",
+		"catalog/localization/locales/update",
+		"catalog/localization/locales/delete",
+		"catalog/localization/overrides/get",
+		"catalog/localization/overrides/set",
+		"catalog/localization/overrides/remove",
+		"catalog/localization/overrides/options/get",
+		"catalog/localization/overrides/options/set",
+		"catalog/localization/overrides/options/remove",
+		"catalog/localization/overrides/custom_fields/get",
+		"catalog/localization/overrides/custom_fields/set",
+		"catalog/localization/overrides/custom_fields/remove",
+		"catalog/localization/translations/list",
+		"catalog/localization/translations/update",
+		"catalog/localization/translations/delete",
+	}
+	for _, toolPath := range requiredTools {
+		def := reg.GetTool(toolPath)
+		require.NotNil(t, def, "missing required tool %q", toolPath)
+	}
+
+	entries, err := reg.Discover("catalog/localization")
+	require.NoError(t, err)
+	seen := map[string]bool{}
+	for _, e := range entries {
+		seen[e.Path] = true
+	}
+	require.True(t, seen["catalog/localization/locales"], "catalog/localization should expose locales category")
+	require.True(t, seen["catalog/localization/overrides"], "catalog/localization should expose overrides category")
+	require.True(t, seen["catalog/localization/translations"], "catalog/localization should expose translations category")
+
+	overrideEntries, err := reg.Discover("catalog/localization/overrides")
+	require.NoError(t, err)
+	overrideSeen := map[string]bool{}
+	for _, e := range overrideEntries {
+		overrideSeen[e.Path] = true
+	}
+	require.True(t, overrideSeen["catalog/localization/overrides/options"], "overrides should expose options category")
+	require.True(t, overrideSeen["catalog/localization/overrides/custom_fields"], "overrides should expose custom_fields category")
+}
+
 func TestFullRegistrationCatalogPriceListSubtreeIsFullyRegistered(t *testing.T) {
 	reg := discovery.NewRegistry()
 	registerCategories(reg, false)
@@ -193,7 +257,9 @@ func TestFullRegistrationCatalogPriceListSubtreeIsFullyRegistered(t *testing.T) 
 		"catalog/pricelists/get",
 		"catalog/pricelists/create",
 		"catalog/pricelists/update",
+		"catalog/pricelists/records/upsert_cross_list",
 		"catalog/pricelists/delete",
+		"catalog/pricelists/resolve",
 		"catalog/pricelists/records/list",
 		"catalog/pricelists/records/upsert",
 		"catalog/pricelists/records/delete",
@@ -221,6 +287,7 @@ func TestFullRegistrationCatalogPriceListSubtreeIsFullyRegistered(t *testing.T) 
 	require.True(t, seen["catalog/pricelists/create"], "catalog/pricelists should expose create tool")
 	require.True(t, seen["catalog/pricelists/update"], "catalog/pricelists should expose update tool")
 	require.True(t, seen["catalog/pricelists/delete"], "catalog/pricelists should expose delete tool")
+	require.True(t, seen["catalog/pricelists/resolve"], "catalog/pricelists should expose resolve tool")
 }
 
 func TestFullRegistrationOrdersInitialSubtreeIsFullyRegistered(t *testing.T) {
@@ -527,6 +594,7 @@ func TestFullRegistrationB2BRootIsGatedByFlag(t *testing.T) {
 		"b2b/companies/list",
 		"b2b/companies/get",
 		"b2b/companies/create",
+		"b2b/companies/bulk_create",
 		"b2b/companies/update",
 		"b2b/companies/set_status",
 		"b2b/companies/delete",
@@ -618,6 +686,7 @@ func TestFullRegistrationB2BRootIsGatedByFlag(t *testing.T) {
 		"b2b/companies/payment_terms/update",
 		"b2b/invoices/create",
 		"b2b/invoices/create_from_order",
+		"b2b/invoices/create_from_orders",
 		"b2b/invoices/update",
 		"b2b/invoices/delete",
 		"b2b/receipts/delete",

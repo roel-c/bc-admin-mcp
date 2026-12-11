@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"time"
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/roel-c/bc-admin-mcp/internal/bigcommerce"
@@ -26,12 +27,15 @@ const maxCouponCodeDeleteIDs = 40
 // and surface BigCommerce's per-endpoint constraints (cursor pagination,
 // charset rules, batch caps) as explicit tool-layer checks.
 type CouponCodes struct {
-	bc BigCommercePromotionsAPI
+	bc        BigCommercePromotionsAPI
+	uploadDir string
 }
 
-// NewCouponCodes constructs the coupon-codes tool handlers.
-func NewCouponCodes(bc BigCommercePromotionsAPI) *CouponCodes {
-	return &CouponCodes{bc: bc}
+// NewCouponCodes constructs the coupon-codes tool handlers. uploadDir
+// (BC_UPLOAD_DIR) confines the files codes/import may read; empty disables
+// file_path imports, leaving inline csv.
+func NewCouponCodes(bc BigCommercePromotionsAPI, uploadDir string) *CouponCodes {
+	return &CouponCodes{bc: bc, uploadDir: uploadDir}
 }
 
 // RegisterTools wires the marketing/promotions/coupon/codes/* tools into the
@@ -50,6 +54,9 @@ func (cc *CouponCodes) RegisterTools(reg *discovery.Registry) {
 			mcp.WithString("after", mcp.Description("Cursor for the next page (from a previous response).")),
 			mcp.WithString("before", mcp.Description("Cursor for the previous page.")),
 			mcp.WithNumber("limit", mcp.Description("Page size (BigCommerce default applies when unset).")),
+			mcp.WithString("code", mcp.Description("Exact code filter.")),
+			mcp.WithString("valid_from_min", mcp.Description("Only codes with a custom valid_from on or after this time (RFC3339, or Unix seconds).")),
+			mcp.WithString("valid_until_max", mcp.Description("Only codes with a custom valid_until on or before this time (RFC3339, or Unix seconds).")),
 		),
 		Handler: cc.handleList,
 	})
@@ -81,22 +88,26 @@ func (cc *CouponCodes) RegisterTools(reg *discovery.Registry) {
 		Tier:    middleware.TierR2,
 		Summary: "Generate a batch of coupon codes (V3)",
 		Description: fmt.Sprintf("POST /v3/promotions/{promotion_id}/codegen. Mints up to %d codes per call from "+
-			"a template (prefix, suffix, length, format). Parent promotion MUST have coupon_type=BULK; the "+
-			"tool fetches it and refuses on SINGLE promotions before posting. length (when set) must be 6..16. "+
-			"format ∈ NUMBERS | LETTERS | ALPHANUMERIC. BigCommerce recommends keeping the total per-store code "+
-			"count under 2 million for performance. R2 high-risk (each batch grants discounts to %d customers); "+
-			"preview required.",
+			"a template (prefix, suffix, delimiter, code_length, exclude_characters, optional schedule). "+
+			"Parent promotion MUST have coupon_type=BULK; the tool fetches it and refuses on SINGLE "+
+			"promotions before posting. code_length (random part only) must be 6..16 (default 16); prefix and "+
+			"suffix take up to 20 capital letters/numbers/_/-; the total code length is capped at 50. The "+
+			"generated codes are returned in the response (data.codes). BigCommerce recommends keeping the "+
+			"total per-store code count under 2 million for performance. R2 high-risk (each batch grants "+
+			"discounts to up to %d customers); preview required.",
 			codeGenBatchSizeCap, codeGenBatchSizeCap,
 		),
 		Tool: mcp.NewTool("marketing_promotions_coupon_codes_generate_bulk",
 			mcp.WithDescription("Generate a bulk batch of coupon codes for a BULK coupon promotion."),
 			mcp.WithNumber("promotion_id", mcp.Description("Parent promotion id (must be coupon_type=BULK)."), mcp.Required()),
 			mcp.WithNumber("batch_size", mcp.Description("Number of codes to generate (1..250)."), mcp.Required()),
-			mcp.WithString("prefix", mcp.Description("Optional prefix prepended to every generated code.")),
-			mcp.WithString("suffix", mcp.Description("Optional suffix appended to every generated code.")),
-			mcp.WithNumber("length", mcp.Description("Generated-portion length (6..16, excludes prefix/suffix).")),
-			mcp.WithString("format", mcp.Description("NUMBERS | LETTERS | ALPHANUMERIC.")),
-			mcp.WithString("separator", mcp.Description("Separator inserted between prefix/code/suffix.")),
+			mcp.WithString("prefix", mcp.Description("Optional prefix for every code: up to 20 capital letters, numbers, _ or -.")),
+			mcp.WithString("suffix", mcp.Description("Optional suffix for every code: up to 20 capital letters, numbers, _ or -.")),
+			mcp.WithNumber("code_length", mcp.Description("Length of the random part (6..16, default 16; excludes prefix/suffix).")),
+			mcp.WithString("delimiter", mcp.Description("Single _ or - placed between prefix/code/suffix; only applied when a prefix or suffix is set.")),
+			mcp.WithArray("exclude_characters", mcp.Description("Single capital letters/digits to leave out of the random part (e.g. [\"O\",\"0\",\"I\",\"1\"])."),
+				mcp.Items(map[string]any{"type": "string"})),
+			mcp.WithObject("schedule", mcp.Description("Optional validity window for every code in the batch: {valid_from, valid_until} as RFC3339 UTC, within the promotion's own schedule. valid_until may be null only if the promotion has no end date. Omit to inherit the promotion's schedule.")),
 			mcp.WithNumber("max_uses", mcp.Description("Total uses per generated code; 0 = unlimited.")),
 			mcp.WithNumber("max_uses_per_customer", mcp.Description("Per-customer use cap per generated code; 0 = unlimited.")),
 			mcp.WithBoolean("confirmed", mcp.Description("Set true after preview to apply.")),
@@ -123,6 +134,8 @@ func (cc *CouponCodes) RegisterTools(reg *discovery.Registry) {
 		),
 		Handler: cc.handleDelete,
 	})
+
+	cc.registerBulkTools(reg)
 }
 
 // ---------------------------------------------------------------------------
@@ -146,6 +159,19 @@ func (cc *CouponCodes) handleList(ctx context.Context, request mcp.CallToolReque
 		return shared.ToolError("%s", err.Error()), nil
 	} else if ok {
 		params.Limit = limit
+	}
+	if s, ok := readOptionalString(args, "code"); ok {
+		params.Code = s
+	}
+	for _, f := range []struct {
+		key string
+		dst *int64
+	}{{"valid_from_min", &params.ValidFromMin}, {"valid_until_max", &params.ValidUntilMax}} {
+		ts, err := shared.ReadOptionalUnixTime(args, f.key)
+		if err != nil {
+			return shared.ToolError("%s", err.Error()), nil
+		}
+		*f.dst = ts
 	}
 
 	resp, err := cc.bc.ListCouponCodes(ctx, id, params)
@@ -252,6 +278,13 @@ func (cc *CouponCodes) handleGenerateBulk(ctx context.Context, request mcp.CallT
 		return shared.ToolError("%s", err.Error()), nil
 	}
 
+	// BigCommerce silently ignores unknown /codegen fields (still 201), so
+	// reject the arguments earlier versions of this tool accepted but that
+	// never had any effect, rather than let them be dropped.
+	if _, ok := args["format"]; ok {
+		return shared.ToolError("format is not supported by BigCommerce's codegen endpoint (it was silently ignored). Use exclude_characters to restrict the random part, e.g. [\"A\",\"B\"] to drop letters."), nil
+	}
+
 	req := bigcommerce.CodeGenRequest{BatchSize: batchSize}
 	if s, ok := readOptionalString(args, "prefix"); ok {
 		req.Prefix = s
@@ -259,18 +292,41 @@ func (cc *CouponCodes) handleGenerateBulk(ctx context.Context, request mcp.CallT
 	if s, ok := readOptionalString(args, "suffix"); ok {
 		req.Suffix = s
 	}
-	if s, ok := readOptionalString(args, "format"); ok {
-		req.Format = strings.ToUpper(s)
-	}
-	if s, ok := readOptionalString(args, "separator"); ok {
-		req.Separator = s
-	}
-	if v, ok := args["length"]; ok && v != nil {
-		f, ok := v.(float64)
-		if !ok || f < 0 || f != math.Trunc(f) {
-			return shared.ToolError("length must be a non-negative integer"), nil
+	// delimiter/code_length are the BigCommerce names; separator/length are
+	// the names earlier versions of this tool used, kept as aliases.
+	for _, name := range []string{"delimiter", "separator"} {
+		if s, ok := readOptionalString(args, name); ok {
+			req.Delimiter = s
 		}
-		req.Length = int(f)
+	}
+	for _, name := range []string{"code_length", "length"} {
+		if v, ok := args[name]; ok && v != nil {
+			f, ok := v.(float64)
+			if !ok || f < 0 || f != math.Trunc(f) {
+				return shared.ToolError("%s must be a non-negative integer", name), nil
+			}
+			req.CodeLength = int(f)
+		}
+	}
+	if v, ok := args["exclude_characters"]; ok && v != nil {
+		arr, ok := v.([]any)
+		if !ok {
+			return shared.ToolError("exclude_characters must be an array of single-character strings"), nil
+		}
+		for i, x := range arr {
+			str, ok := x.(string)
+			if !ok {
+				return shared.ToolError("exclude_characters[%d] must be a string", i), nil
+			}
+			req.ExcludeCharacters = append(req.ExcludeCharacters, str)
+		}
+	}
+	if v, ok := args["schedule"]; ok && v != nil {
+		sched, err := parseCodeSchedule(v)
+		if err != nil {
+			return shared.ToolError("%s", err.Error()), nil
+		}
+		req.Schedule = sched
 	}
 	if v, ok := args["max_uses"]; ok && v != nil {
 		f, ok := v.(float64)
@@ -289,7 +345,7 @@ func (cc *CouponCodes) handleGenerateBulk(ctx context.Context, request mcp.CallT
 		req.MaxUsesPerCustomer = &n
 	}
 
-	if err := validateCodeGenRequest(req.BatchSize, req.Length, req.Format); err != nil {
+	if err := validateCodeGenRequest(req); err != nil {
 		return shared.ToolError("%s", err.Error()), nil
 	}
 
@@ -303,6 +359,14 @@ func (cc *CouponCodes) handleGenerateBulk(ctx context.Context, request mcp.CallT
 	}
 	if strings.ToUpper(parent.CouponType) != bigcommerce.CouponTypeBulk {
 		return shared.ToolError("promotion %d has coupon_type=%q; codegen requires coupon_type=BULK. Update the promotion to BULK before generating codes, or use codes/create_single for individual codes.", id, parent.CouponType), nil
+	}
+	if parent.IsArchived != nil && *parent.IsArchived {
+		return shared.ToolError("promotion %d is archived; unarchive it (marketing/promotions/unarchive) before generating codes", id), nil
+	}
+	if req.Schedule != nil {
+		if err := checkScheduleWithinPromotion(req.Schedule, parent); err != nil {
+			return shared.ToolError("%s", err.Error()), nil
+		}
 	}
 
 	if !middleware.IsConfirmedFromArgs(args) {
@@ -320,19 +384,56 @@ func (cc *CouponCodes) handleGenerateBulk(ctx context.Context, request mcp.CallT
 		})
 	}
 
-	if _, err := cc.bc.GenerateCouponCodes(ctx, id, req); err != nil {
+	res, err := cc.bc.GenerateCouponCodes(ctx, id, req)
+	if err != nil {
 		return shared.ToolError("codegen failed: %v", err), nil
 	}
-	// BigCommerce's /codegen response is a batch record, not the codes. The
-	// requested batch_size is what gets minted; retrieve the actual codes via
-	// the list tool.
+	codes := make([]string, 0, len(res.Codes))
+	for _, c := range res.Codes {
+		codes = append(codes, c.Code)
+	}
 	return shared.ToolJSON(map[string]any{
 		"status":          "generated",
 		"promotion_id":    id,
-		"generated_count": req.BatchSize,
-		"message":         "Codes minted. Use marketing/promotions/coupon/codes/list to retrieve the generated codes.",
+		"generated_count": len(codes),
+		"batch_size":      res.BatchSize,
+		"codes":           codes,
+		"created":         res.Created,
 		"request":         req,
 	})
+}
+
+// parseCodeSchedule reads a {valid_from, valid_until} object. valid_until may
+// be null (or absent) for an open-ended window.
+func parseCodeSchedule(v any) (*bigcommerce.CouponCodeSchedule, error) {
+	m, ok := v.(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("schedule must be an object with valid_from and valid_until")
+	}
+	for k := range m {
+		if k != "valid_from" && k != "valid_until" {
+			return nil, fmt.Errorf("schedule has unknown key %q (allowed: valid_from, valid_until)", k)
+		}
+	}
+	from, _ := m["valid_from"].(string)
+	if from == "" {
+		return nil, fmt.Errorf("schedule.valid_from is required (RFC3339 UTC)")
+	}
+	if _, err := time.Parse(time.RFC3339, from); err != nil {
+		return nil, fmt.Errorf("schedule.valid_from must be RFC3339, e.g. 2026-07-01T04:00:00+00:00: %v", err)
+	}
+	sched := &bigcommerce.CouponCodeSchedule{ValidFrom: from}
+	if raw, ok := m["valid_until"]; ok && raw != nil {
+		until, ok := raw.(string)
+		if !ok {
+			return nil, fmt.Errorf("schedule.valid_until must be an RFC3339 string or null")
+		}
+		if _, err := time.Parse(time.RFC3339, until); err != nil {
+			return nil, fmt.Errorf("schedule.valid_until must be RFC3339: %v", err)
+		}
+		sched.ValidUntil = &until
+	}
+	return sched, nil
 }
 
 // ---------------------------------------------------------------------------

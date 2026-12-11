@@ -2,6 +2,7 @@ package b2b
 
 import (
 	"context"
+	"encoding/json"
 
 	"github.com/roel-c/bc-admin-mcp/internal/bigcommerce"
 )
@@ -16,6 +17,8 @@ type B2BCompanyAPI interface {
 	ListB2BCompanies(ctx context.Context, params string) ([]bigcommerce.B2BCompany, error)
 	GetB2BCompany(ctx context.Context, companyID int) (*bigcommerce.B2BCompany, error)
 	CreateB2BCompany(ctx context.Context, payload bigcommerce.B2BCompanyCreate) (*bigcommerce.B2BCompany, error)
+	BulkCreateB2BCompanies(ctx context.Context, payloads []bigcommerce.B2BCompanyCreate) ([]int, error)
+	BulkUpdateB2BCompanies(ctx context.Context, items []bigcommerce.B2BCompanyBulkUpdateItem) (any, error)
 	UpdateB2BCompany(ctx context.Context, companyID int, payload bigcommerce.B2BCompanyUpdate) (*bigcommerce.B2BCompany, error)
 	SetB2BCompanyStatus(ctx context.Context, companyID int, action string) (*bigcommerce.B2BCompany, error)
 	DeleteB2BCompany(ctx context.Context, companyID int) error
@@ -57,6 +60,7 @@ type B2BCompanyAPI interface {
 	AssignCustomerOrdersToCompany(ctx context.Context, customerID int) error
 	ReassignOrdersToCompany(ctx context.Context, customerID, bcGroupID int) error
 	ListB2BOrderExtraFields(ctx context.Context, params string) ([]bigcommerce.B2BExtraFieldDef, error)
+	ListB2BOrders(ctx context.Context, p bigcommerce.B2BOrderListParams) (*bigcommerce.B2BOrderPage, error)
 	// Invoices & receipts (read-only)
 	ListB2BInvoices(ctx context.Context, params string) ([]map[string]any, error)
 	GetB2BInvoice(ctx context.Context, invoiceID string) (map[string]any, error)
@@ -81,6 +85,7 @@ type B2BCompanyAPI interface {
 	RemoveB2BQuoteShippingRate(ctx context.Context, quoteID int) error
 	ListB2BQuoteCustomShippingMethods(ctx context.Context) ([]map[string]any, error)
 	ListB2BQuoteExtraFields(ctx context.Context, params string) ([]bigcommerce.B2BExtraFieldDef, error)
+	SendB2BQuoteEmail(ctx context.Context, req bigcommerce.B2BQuoteEmail) error
 	// Payments, credit, and net terms (read-only)
 	ListB2BPaymentMethods(ctx context.Context) ([]bigcommerce.B2BPaymentMethod, error)
 	ListB2BCompanyPaymentMethods(ctx context.Context, companyID int) ([]bigcommerce.B2BCompanyPaymentMethod, error)
@@ -134,6 +139,7 @@ type B2BCompanyAPI interface {
 	CreateB2BAddress(ctx context.Context, payload bigcommerce.B2BAddressCreate) (*bigcommerce.B2BAddress, error)
 	UpdateB2BAddress(ctx context.Context, addressID int, payload bigcommerce.B2BAddressCreate) (*bigcommerce.B2BAddress, error)
 	DeleteB2BAddress(ctx context.Context, addressID int) error
+	BulkCreateB2BAddresses(ctx context.Context, items []bigcommerce.B2BAddressCreate) (any, error)
 }
 
 // Compile-time check that *bigcommerce.Client satisfies BCCustomerManager.
@@ -148,4 +154,21 @@ var _ BCCustomerManager = (*bigcommerce.Client)(nil)
 type BCCustomerManager interface {
 	SearchCustomers(ctx context.Context, params map[string]string) ([]bigcommerce.Customer, error)
 	DeleteCustomers(ctx context.Context, ids []int) error
+}
+
+// Compile-time check that *bigcommerce.Client satisfies QuoteCheckoutAPI.
+var _ QuoteCheckoutAPI = (*bigcommerce.Client)(nil)
+
+// QuoteCheckoutAPI is the cart/checkout + order subset used by
+// b2b/quotes/convert_to_order. It intentionally stops at order creation —
+// invoice and payment remain separate stage tools.
+type QuoteCheckoutAPI interface {
+	GetCart(ctx context.Context, cartID string, includeRedirectURLs bool) (*bigcommerce.Cart, error)
+	UpdateCart(ctx context.Context, cartID string, payload bigcommerce.CartUpdate) (*bigcommerce.Cart, error)
+	SetBillingAddress(ctx context.Context, checkoutID string, addr bigcommerce.CheckoutAddressInput) (*bigcommerce.Checkout, error)
+	AddConsignment(ctx context.Context, checkoutID string, consignment bigcommerce.CheckoutConsignmentInput) (*bigcommerce.Checkout, error)
+	UpdateConsignment(ctx context.Context, checkoutID, consignID string, update bigcommerce.CheckoutConsignmentUpdate) (*bigcommerce.Checkout, error)
+	ConvertCheckoutToOrder(ctx context.Context, checkoutID string) (*bigcommerce.CheckoutOrderResult, error)
+	UpdateOrderStatus(ctx context.Context, orderID, statusID int) (*bigcommerce.Order, error)
+	UpdateOrder(ctx context.Context, orderID int, payload json.RawMessage) (*bigcommerce.Order, error)
 }

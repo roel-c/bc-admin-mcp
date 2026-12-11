@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -68,7 +69,8 @@ type B2BCompanyCreate struct {
 	AdminEmail     string `json:"adminEmail,omitempty"`
 	AdminFirstName string `json:"adminFirstName,omitempty"`
 	AdminLastName  string `json:"adminLastName,omitempty"`
-	AdminPhone     string `json:"adminPhone,omitempty"`
+	// AdminPhone maps to B2B's adminPhoneNumber (Create / Bulk Create docs).
+	AdminPhone string `json:"adminPhoneNumber,omitempty"`
 	// BCCustomerID links an existing BC customer as the company admin instead
 	// of creating a new user.
 	BCCustomerID int             `json:"bcCustomerId,omitempty"`
@@ -83,6 +85,12 @@ type B2BCompanyCreate struct {
 	// auto-provisions its own group instead. Pointer so an explicit 0 is
 	// distinguishable from "not provided" (omitempty on *int only omits nil).
 	CustomerGroupID *int `json:"customerGroupId,omitempty"`
+	// OriginChannelID is the admin user's origin storefront channel (MSF).
+	// ChannelIDs lists Buyer Portal storefronts for the company/admin.
+	// Omitting these lets B2B Edition apply its own channel-access defaults
+	// (live-observed on MSF stores to expand linked BC customers' channel_ids).
+	OriginChannelID int   `json:"originChannelId,omitempty"`
+	ChannelIDs      []int `json:"channelIds,omitempty"`
 }
 
 // B2BCompanyUpdate is the request body for PUT /companies/{companyId}.
@@ -161,6 +169,11 @@ type B2BExtraFieldDef struct {
 // ---- User types ----
 
 // B2BUser represents a B2B Edition buyer portal user.
+//
+// BCCustomerID is often omitted (or returned as bcId) by list/get endpoints —
+// especially for admins created via company-create. Tool handlers enrich it
+// via email lookup when the API leaves it empty; UnmarshalJSON accepts both
+// bcCustomerId and bcId so bulk-create-style payloads still bind.
 type B2BUser struct {
 	ID           int    `json:"id"`
 	CompanyID    int    `json:"companyId"`
@@ -176,7 +189,28 @@ type B2BUser struct {
 	UpdatedAt    int64           `json:"updatedAt,omitempty"`
 }
 
+// UnmarshalJSON accepts bcCustomerId and the alternate bcId field used by
+// some B2B Edition responses (notably bulk user create).
+func (u *B2BUser) UnmarshalJSON(data []byte) error {
+	type alias B2BUser
+	aux := &struct {
+		*alias
+		BCID json.Number `json:"bcId"`
+	}{alias: (*alias)(u)}
+	if err := json.Unmarshal(data, aux); err != nil {
+		return err
+	}
+	if u.BCCustomerID == 0 && aux.BCID != "" {
+		if n, err := aux.BCID.Int64(); err == nil && n > 0 {
+			u.BCCustomerID = int(n)
+		}
+	}
+	return nil
+}
+
 // B2BUserCreate is the request body for POST /users and POST /users/bulk.
+// channelIds is required by the B2B Edition Create Company User API on MSF
+// stores; omitting it lets the platform apply channel-access defaults.
 type B2BUserCreate struct {
 	CompanyID   int    `json:"companyId"`
 	Email       string `json:"email"`
@@ -184,10 +218,12 @@ type B2BUserCreate struct {
 	LastName    string `json:"lastName"`
 	PhoneNumber string `json:"phoneNumber,omitempty"`
 	// Role: 0=company admin, 1=senior buyer, 2=junior buyer
-	Role        int `json:"role"`
+	Role int `json:"role"`
 	// BCCustomerID links an existing BC customer instead of creating a new one.
-	BCCustomerID int             `json:"bcCustomerId,omitempty"`
-	ExtraFields  []B2BExtraField `json:"extraFields,omitempty"`
+	BCCustomerID    int             `json:"bcCustomerId,omitempty"`
+	ExtraFields     []B2BExtraField `json:"extraFields,omitempty"`
+	OriginChannelID int             `json:"originChannelId,omitempty"`
+	ChannelIDs      []int           `json:"channelIds,omitempty"`
 }
 
 // B2BUserUpdate is the request body for PUT /users/{userId}.
@@ -300,6 +336,101 @@ func (c *B2BClient) CreateB2BCompany(ctx context.Context, payload B2BCompanyCrea
 		return nil, err
 	}
 	return &co, nil
+}
+
+// BulkCreateB2BCompanies creates up to 10 companies via POST /companies/bulk.
+//
+// Live B2B Edition (observed Aug 2026) returns:
+//
+//	{"code":200,"data":[{"companyId":…},…],"meta":{"message":"SUCCESS"}}
+//
+// The public OpenAPI example instead puts company IDs in meta as an array and
+// documents data as a single {id} object — that shape is also accepted here so
+// either envelope parses cleanly. companyId may be a number or string.
+func (c *B2BClient) BulkCreateB2BCompanies(ctx context.Context, payloads []B2BCompanyCreate) ([]int, error) {
+	body, err := c.B2BPost(ctx, "companies/bulk", payloads)
+	if err != nil {
+		return nil, fmt.Errorf("bulk create B2B companies: %w", err)
+	}
+	ids, err := ParseB2BCompanyBulkCreateResponse(body)
+	if err != nil {
+		return nil, fmt.Errorf("bulk create B2B companies: %w", err)
+	}
+	return ids, nil
+}
+
+// ParseB2BCompanyBulkCreateResponse extracts new company IDs from a
+// POST /companies/bulk response body. It accepts the live envelope
+// (IDs in data[]) and the OpenAPI example envelope (IDs in meta[]).
+func ParseB2BCompanyBulkCreateResponse(body []byte) ([]int, error) {
+	var env struct {
+		Data json.RawMessage `json:"data"`
+		Meta json.RawMessage `json:"meta"`
+	}
+	if err := json.Unmarshal(body, &env); err != nil {
+		return nil, fmt.Errorf("parse response: %w", err)
+	}
+
+	ids := extractCompanyIDsFromRaw(env.Data)
+	if len(ids) == 0 {
+		ids = extractCompanyIDsFromRaw(env.Meta)
+	}
+	if len(ids) == 0 {
+		snippet := string(body)
+		if len(snippet) > 256 {
+			snippet = snippet[:256] + "…"
+		}
+		return nil, fmt.Errorf("response contained no company IDs (body=%s)", snippet)
+	}
+	return ids, nil
+}
+
+// extractCompanyIDsFromRaw pulls companyId values from either a JSON array of
+// objects or a single object. Tolerates numeric or string IDs.
+func extractCompanyIDsFromRaw(raw json.RawMessage) []int {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil
+	}
+	var asArray []map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &asArray); err == nil {
+		out := make([]int, 0, len(asArray))
+		for _, row := range asArray {
+			if id, ok := companyIDFromRow(row); ok {
+				out = append(out, id)
+			}
+		}
+		return out
+	}
+	var asObj map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &asObj); err == nil {
+		if id, ok := companyIDFromRow(asObj); ok {
+			return []int{id}
+		}
+	}
+	return nil
+}
+
+func companyIDFromRow(row map[string]json.RawMessage) (int, bool) {
+	raw, ok := row["companyId"]
+	if !ok {
+		raw, ok = row["company_id"]
+	}
+	if !ok || len(raw) == 0 || string(raw) == "null" {
+		return 0, false
+	}
+	var n json.Number
+	if err := json.Unmarshal(raw, &n); err == nil {
+		if i, err := n.Int64(); err == nil && i > 0 {
+			return int(i), true
+		}
+	}
+	var s string
+	if err := json.Unmarshal(raw, &s); err == nil {
+		if i, err := strconv.Atoi(strings.TrimSpace(s)); err == nil && i > 0 {
+			return i, true
+		}
+	}
+	return 0, false
 }
 
 // UpdateB2BCompany updates a company's profile fields.

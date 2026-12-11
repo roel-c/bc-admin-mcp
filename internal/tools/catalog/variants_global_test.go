@@ -84,9 +84,13 @@ func (s *GlobalVariantHandlerSuite) TestListRequiresFilterOrListAll() {
 }
 
 func (s *GlobalVariantHandlerSuite) TestListByProductIDs() {
-	s.mockBC.EXPECT().SearchVariants(gomock.Any(), gomock.Any()).Return([]bigcommerce.Variant{
-		{ID: 1, ProductID: 10, SKU: "A", Price: 9.99},
-	}, nil)
+	s.mockBC.EXPECT().
+		SearchVariantsPage(gomock.Any(), gomock.Any(), 1, 50).
+		DoAndReturn(func(_ context.Context, p map[string]string, _, _ int) ([]bigcommerce.Variant, bigcommerce.Pagination, error) {
+			s.Equal("10", p["product_id:in"])
+			return []bigcommerce.Variant{{ID: 1, ProductID: 10, SKU: "A", Price: 9.99}},
+				bigcommerce.Pagination{Total: 1, Count: 1, PerPage: 50, CurrentPage: 1, TotalPages: 1}, nil
+		})
 
 	result, err := s.callTool("catalog/variants/list", map[string]any{
 		"product_ids": []any{float64(10)},
@@ -95,6 +99,43 @@ func (s *GlobalVariantHandlerSuite) TestListByProductIDs() {
 	s.False(result.IsError)
 	data := s.parseJSON(result)
 	s.Equal(float64(1), data["total"])
+	s.Equal(float64(1), data["count"])
+	s.Equal(false, data["has_more"])
+	s.NotContains(data, "next_page")
+}
+
+// list_all once fetched every page (~900 variants, ~59K chars) and ignored
+// limit. It must fetch exactly one page of the requested size.
+func (s *GlobalVariantHandlerSuite) TestListAllHonoursLimitAndPage() {
+	s.mockBC.EXPECT().
+		SearchVariantsPage(gomock.Any(), gomock.Any(), 3, 2).
+		Return([]bigcommerce.Variant{{ID: 5}, {ID: 6}},
+			bigcommerce.Pagination{Total: 898, Count: 2, PerPage: 2, CurrentPage: 3, TotalPages: 449}, nil).
+		Times(1)
+
+	result, err := s.callTool("catalog/variants/list", map[string]any{
+		"list_all": true, "limit": float64(2), "page": float64(3),
+	})
+	s.NoError(err)
+	s.False(result.IsError)
+	data := s.parseJSON(result)
+	s.Len(data["variants"], 2)
+	s.Equal(float64(898), data["total"])
+	s.Equal(true, data["has_more"])
+	s.Equal(float64(4), data["next_page"])
+}
+
+func (s *GlobalVariantHandlerSuite) TestListValidatesLimitAndPage() {
+	for name, args := range map[string]map[string]any{
+		"limit over max": {"list_all": true, "limit": float64(251)},
+		"zero limit":     {"list_all": true, "limit": float64(0)},
+		"negative page":  {"list_all": true, "page": float64(-1)},
+		"string limit":   {"list_all": true, "limit": "ten"},
+	} {
+		result, err := s.callTool("catalog/variants/list", args)
+		s.NoError(err, name)
+		s.True(result.IsError, name)
+	}
 }
 
 func (s *GlobalVariantHandlerSuite) TestListRejectsInvalidSort() {
