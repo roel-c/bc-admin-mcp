@@ -257,6 +257,15 @@ func (r *Registry) MetaTools(tierEnforcer *middleware.TierEnforcer) []server.Ser
 				mcp.WithString("query",
 					mcp.Description("Search paths and summaries (e.g. \"channels\", \"quote\"). Prefer this over guessing nested paths."),
 				),
+				// discover_tools only reads the in-process registry: it never
+				// calls BigCommerce or changes anything, so say so instead of
+				// inheriting mcp-go's default "destructive, open-world" hints.
+				mcp.WithToolAnnotation(mcp.ToolAnnotation{
+					ReadOnlyHint:    mcp.ToBoolPtr(true),
+					DestructiveHint: mcp.ToBoolPtr(false),
+					IdempotentHint:  mcp.ToBoolPtr(true),
+					OpenWorldHint:   mcp.ToBoolPtr(false),
+				}),
 			),
 			Handler: r.handleDiscover,
 		},
@@ -274,6 +283,16 @@ func (r *Registry) MetaTools(tierEnforcer *middleware.TierEnforcer) []server.Ser
 				mcp.WithObject("arguments",
 					mcp.Description("Arguments to pass to the tool"),
 				),
+				// execute_tool can run any registered tool, including R3
+				// deletes against the store. Spelled out (same values as
+				// mcp-go's defaults) so a library default change can't
+				// silently soften them.
+				mcp.WithToolAnnotation(mcp.ToolAnnotation{
+					ReadOnlyHint:    mcp.ToBoolPtr(false),
+					DestructiveHint: mcp.ToBoolPtr(true),
+					IdempotentHint:  mcp.ToBoolPtr(false),
+					OpenWorldHint:   mcp.ToBoolPtr(true),
+				}),
 			),
 			Handler: r.handleExecute(tierEnforcer),
 		},

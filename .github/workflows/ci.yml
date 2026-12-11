@@ -69,6 +69,7 @@ jobs:
           cache: true
 
       - name: Install govulncheck
+        # Built with the go.mod toolchain; pinned to match the Makefile (GOVULNCHECK_VERSION).
         run: go install golang.org/x/vuln/cmd/govulncheck@v1.6.0
 
       - name: Run govulncheck
@@ -86,5 +87,5 @@ jobs:
       - name: Scan changed commits for secrets
         uses: trufflesecurity/trufflehog@bcfcf73aaf4759d4dadc2783177c245a02792318 # v3.97.0
         with:
-          version: "3.96.0"
+          version: "3.97.0" # scanner image tag; keep in step with the action pin above
           extra_args: --results=verified,unknown

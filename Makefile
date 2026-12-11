@@ -1,10 +1,11 @@
-.PHONY: build run run-http smoke smoke-msf test vet lint lint-install clean
+.PHONY: build run run-http smoke smoke-msf test vet lint lint-install vuln vuln-install tools-install clean
 
 BINARY := bc-mcp-server
 CMD    := ./cmd/server
 
 # Pinned so local runs match CI (.github/workflows/ci.yml). Bump both together.
 GOLANGCI_LINT_VERSION := v2.16.0
+GOVULNCHECK_VERSION   := v1.6.0
 
 build:
 	go build -buildvcs=false -o $(BINARY) $(CMD)
@@ -41,6 +42,22 @@ lint:
 	@golangci-lint version 2>/dev/null | grep -q "$(GOLANGCI_LINT_VERSION:v%=%)" || \
 		echo "warning: installed golangci-lint differs from pinned $(GOLANGCI_LINT_VERSION) — results may vary (run: make lint-install)"
 	golangci-lint run ./...
+
+# Install the pinned govulncheck version. Like golangci-lint it must be built
+# with the Go toolchain from go.mod: a binary built with an older Go cannot
+# load newer packages ("package requires newer Go version").
+vuln-install:
+	go install golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION)
+
+vuln:
+	@command -v govulncheck >/dev/null 2>&1 || { \
+		echo "govulncheck not installed. Run: make vuln-install"; \
+		exit 1; \
+	}
+	govulncheck ./...
+
+# Reinstall both pinned analysis tools; run after changing the Go version in go.mod.
+tools-install: lint-install vuln-install
 
 clean:
 	rm -f $(BINARY)
