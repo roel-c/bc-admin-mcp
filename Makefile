@@ -4,7 +4,7 @@ BINARY := bc-mcp-server
 CMD    := ./cmd/server
 
 # Pinned so local runs match CI (.github/workflows/ci.yml). Bump both together.
-GOLANGCI_LINT_VERSION := v1.64.8
+GOLANGCI_LINT_VERSION := v2.16.0
 
 build:
 	go build -buildvcs=false -o $(BINARY) $(CMD)
@@ -31,7 +31,7 @@ vet:
 
 # Install the pinned golangci-lint version.
 lint-install:
-	go install github.com/golangci/golangci-lint/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
+	go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
 
 lint:
 	@command -v golangci-lint >/dev/null 2>&1 || { \

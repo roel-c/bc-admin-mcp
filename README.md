@@ -123,7 +123,7 @@ cd bc-admin-mcp
 
 ### Prerequisites
 
-- Go **1.26.12** or newer (see `go.mod`; older toolchains include known standard-library vulnerabilities)
+- Go **1.27.5** or newer (see `go.mod`; older toolchains include known standard-library vulnerabilities)
 - BigCommerce API credentials (Store Hash + Auth Token)
 
 ### Configuration
@@ -608,7 +608,7 @@ Run `go test ./...` — multiple testify suites across `internal/tools/catalog`,
 
 ### Linting & CI
 
-`make lint` runs `golangci-lint` with the pinned config in [`.golangci.yml`](./.golangci.yml) (`errcheck`, `govet`, `staticcheck`, `gosimple`, `ineffassign`, `unused`). Install the pinned version once with `make lint-install`. The same build, `go vet`, `go test`, and lint steps run in CI on every push and pull request via [`.github/workflows/ci.yml`](./.github/workflows/ci.yml); the golangci-lint version is pinned identically in the Makefile, the workflow, and `.golangci.yml` — bump all three together.
+`make lint` runs `golangci-lint` with the pinned config in [`.golangci.yml`](./.golangci.yml) (`errcheck`, `govet`, `staticcheck` — SA and S checks, which include the former `gosimple` — `ineffassign`, `unused`; golangci-lint v2). Install the pinned version once with `make lint-install`. The same build, `go vet`, `go test`, and lint steps run in CI on every push and pull request via [`.github/workflows/ci.yml`](./.github/workflows/ci.yml); the golangci-lint version is pinned identically in the Makefile, the workflow, and `.golangci.yml` — bump all three together.
 
 ## Security
 

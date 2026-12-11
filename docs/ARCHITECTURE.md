@@ -130,7 +130,7 @@ This server solves all three through progressive disclosure, use-case-driven too
 
 ### 3.1 Language & Runtime
 
-**Chosen: Go 1.26**
+**Chosen: Go 1.27**
 
 **Alternatives considered:**
 
