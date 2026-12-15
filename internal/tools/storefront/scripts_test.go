@@ -121,6 +121,32 @@ func (s *ScriptHandlerSuite) TestGetReturnsScript() {
 	s.False(result.IsError)
 }
 
+func (s *ScriptHandlerSuite) TestGetOmitsHTMLByDefault() {
+	s.mockBC.EXPECT().GetScript(gomock.Any(), "abc-123").Return(&bigcommerce.Script{
+		UUID: "abc-123", Name: "Inline", Kind: "script_tag", HTML: "<script>1</script>",
+	}, nil)
+
+	result, err := s.callTool("storefront/scripts/get", map[string]any{"uuid": "abc-123"})
+	s.NoError(err)
+	data := s.parseJSON(result)
+	s.Equal(true, data["has_html"])
+	s.NotContains(data, "html")
+}
+
+func (s *ScriptHandlerSuite) TestGetIncludesHTMLWhenRequested() {
+	s.mockBC.EXPECT().GetScript(gomock.Any(), "abc-123").Return(&bigcommerce.Script{
+		UUID: "abc-123", Name: "Inline", Kind: "script_tag", HTML: "<script>1</script>",
+	}, nil)
+
+	result, err := s.callTool("storefront/scripts/get", map[string]any{
+		"uuid":         "abc-123",
+		"include_html": true,
+	})
+	s.NoError(err)
+	data := s.parseJSON(result)
+	s.Equal("<script>1</script>", data["html"])
+}
+
 func (s *ScriptHandlerSuite) TestGetRequiresUUID() {
 	result, err := s.callTool("storefront/scripts/get", map[string]any{})
 	s.NoError(err)
