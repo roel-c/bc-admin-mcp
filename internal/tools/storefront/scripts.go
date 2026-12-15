@@ -64,10 +64,14 @@ func (s *Scripts) RegisterTools(reg *discovery.Registry) {
 		Summary:     "Get a single storefront script by UUID",
 		Description: "Fetches full details for a specific script via GET /v3/content/scripts/{uuid}.",
 		Tool: mcp.NewTool("storefront_scripts_get",
-			mcp.WithDescription("Get full details for a storefront script by UUID."),
+			mcp.WithDescription("Get details for a storefront script by UUID. The inline html body is omitted by default; pass include_html=true to return it."),
 			mcp.WithString("uuid",
 				mcp.Description("Script UUID (e.g. '2bf4b197-1ce3-4c9c-a6e1-3a4e30ae7f99')."),
 				mcp.Required(),
+			),
+			mcp.WithBoolean("include_html",
+				mcp.Description("Include the full inline html body for kind=script_tag scripts (up to 65,536 chars). "+
+					"Default false to keep responses token-efficient. Use it to review or edit an existing script."),
 			),
 		),
 		Handler: s.handleGet,
@@ -317,7 +321,11 @@ func (s *Scripts) handleGet(ctx context.Context, request mcp.CallToolRequest) (*
 	if err != nil {
 		return toolError("failed to get script %s: %v", uuid, err), nil
 	}
-	return toolJSON(scriptView(*script))
+	view := scriptView(*script)
+	if include, _ := args["include_html"].(bool); include && script.HTML != "" {
+		view["html"] = script.HTML
+	}
+	return toolJSON(view)
 }
 
 func (s *Scripts) handleCreate(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
