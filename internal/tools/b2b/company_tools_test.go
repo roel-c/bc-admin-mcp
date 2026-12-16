@@ -90,6 +90,24 @@ func (s *B2BCompanyToolsSuite) parseJSON(r *mcp.CallToolResult) map[string]any {
 	return out
 }
 
+// expectSingleChannelStore makes ListB2BChannels report one storefront
+// (channelId 1001), so the multi-storefront channel guard does not trigger.
+func (s *B2BCompanyToolsSuite) expectSingleChannelStore() {
+	s.mockBC.EXPECT().ListB2BChannels(gomock.Any()).Return([]bigcommerce.B2BChannel{
+		{ID: 1, ChannelID: 1001, Name: "Main", Type: "storefront", Status: "active"},
+	}, nil).AnyTimes()
+}
+
+// expectMultiChannelStore makes ListB2BChannels report two storefronts, using
+// distinct B2B internal ids (2933/2931) and channelIds (1741970/1763063) as on
+// the live demo store.
+func (s *B2BCompanyToolsSuite) expectMultiChannelStore() {
+	s.mockBC.EXPECT().ListB2BChannels(gomock.Any()).Return([]bigcommerce.B2BChannel{
+		{ID: 2933, ChannelID: 1741970, Type: "storefront", Platform: "bigcommerce", Status: "active"},
+		{ID: 2931, ChannelID: 1763063, Type: "storefront", Platform: "bigcommerce", Status: "active"},
+	}, nil).AnyTimes()
+}
+
 func sampleCompany() bigcommerce.B2BCompany {
 	return bigcommerce.B2BCompany{
 		CompanyID: 42, CompanyName: "Acme Corp", CompanyEmail: "acme@example.com",
@@ -120,6 +138,7 @@ func (s *B2BCompanyToolsSuite) TestCompanyListWithStatusFilter() {
 // --- b2b/companies/get ---
 
 func (s *B2BCompanyToolsSuite) TestCompanyGetReturnsCompany() {
+	s.mockBC.EXPECT().ListB2BUsers(gomock.Any(), "companyId=42").Return(nil, nil)
 	co := sampleCompany()
 	s.mockBC.EXPECT().GetB2BCompany(gomock.Any(), 42).Return(&co, nil)
 
@@ -135,6 +154,7 @@ func (s *B2BCompanyToolsSuite) TestCompanyGetReturnsCompany() {
 // --- b2b/companies/create ---
 
 func (s *B2BCompanyToolsSuite) TestCompanyCreatePreview() {
+	s.expectSingleChannelStore()
 	res, err := s.callTool("b2b/companies/create", map[string]any{
 		"company_name":     "Acme Corp",
 		"company_email":    "info@acme.com",
@@ -177,6 +197,7 @@ func (s *B2BCompanyToolsSuite) TestCompanyCreateRejectsNoCountry() {
 }
 
 func (s *B2BCompanyToolsSuite) TestCompanyCreateConfirmed() {
+	s.expectSingleChannelStore()
 	co := sampleCompany()
 	s.mockBC.EXPECT().CreateB2BCompany(gomock.Any(), gomock.Any()).Return(&co, nil)
 	// Create now re-fetches the full record (sparse create response).
@@ -200,6 +221,7 @@ func (s *B2BCompanyToolsSuite) TestCompanyCreateConfirmed() {
 }
 
 func (s *B2BCompanyToolsSuite) TestCompanyCreateWithCustomerGroupIDPreview() {
+	s.expectSingleChannelStore()
 	res, err := s.callTool("b2b/companies/create", map[string]any{
 		"company_name":      "Acme Corp",
 		"company_email":     "info@acme.com",
@@ -219,6 +241,7 @@ func (s *B2BCompanyToolsSuite) TestCompanyCreateWithCustomerGroupIDPreview() {
 }
 
 func (s *B2BCompanyToolsSuite) TestCompanyCreateWithChannelIDsPreview() {
+	s.expectSingleChannelStore()
 	res, err := s.callTool("b2b/companies/create", map[string]any{
 		"company_name":      "Acme Corp",
 		"company_email":     "info@acme.com",
@@ -508,6 +531,7 @@ func (s *B2BCompanyToolsSuite) TestCompanyDeletePartialSuccessOnCustomerFailure(
 // --- b2b/companies/bulk_create ---
 
 func (s *B2BCompanyToolsSuite) TestCompanyBulkCreatePreviewThenConfirm() {
+	s.expectSingleChannelStore()
 	prev, err := s.callTool("b2b/companies/bulk_create", map[string]any{
 		"companies_json": `[{"company_name":"Acme HQ","company_email":"hq@acme.com","company_phone":"555","company_country":"US","admin_first_name":"A","admin_last_name":"Admin","admin_email":"a@acme.com"},{"company_name":"Acme West","company_email":"west@acme.com","company_phone":"556","company_country":"US","admin_first_name":"B","admin_last_name":"Admin","admin_email":"b@acme.com"}]`,
 	})
@@ -566,6 +590,7 @@ func (s *B2BCompanyToolsSuite) TestUserListSkipsEnrichmentWhenBCCustomerIDPresen
 // --- b2b/companies/users/create ---
 
 func (s *B2BCompanyToolsSuite) TestUserCreatePreview() {
+	s.expectSingleChannelStore()
 	res, err := s.callTool("b2b/companies/users/create", map[string]any{
 		"company_id": float64(42),
 		"email":      "buyer@acme.com",
@@ -579,6 +604,7 @@ func (s *B2BCompanyToolsSuite) TestUserCreatePreview() {
 }
 
 func (s *B2BCompanyToolsSuite) TestUserCreateWithChannelIDsPreview() {
+	s.expectSingleChannelStore()
 	res, err := s.callTool("b2b/companies/users/create", map[string]any{
 		"company_id":        float64(42),
 		"email":             "buyer@acme.com",
@@ -600,6 +626,7 @@ func (s *B2BCompanyToolsSuite) TestUserCreateWithChannelIDsPreview() {
 }
 
 func (s *B2BCompanyToolsSuite) TestUserCreateConfirmed() {
+	s.expectSingleChannelStore()
 	u := bigcommerce.B2BUser{ID: 10, CompanyID: 42, Email: "buyer@acme.com", Role: 1}
 	s.mockBC.EXPECT().CreateB2BUser(gomock.Any(), gomock.Any()).Return(&u, nil)
 	s.mockDeleter.EXPECT().SearchCustomers(gomock.Any(), map[string]string{
@@ -637,6 +664,7 @@ func (s *B2BCompanyToolsSuite) TestCompanyExtraFieldsList() {
 }
 
 func (s *B2BCompanyToolsSuite) TestCompanyCreateWithExtraFieldsPreview() {
+	s.expectSingleChannelStore()
 	res, err := s.callTool("b2b/companies/create", map[string]any{
 		"company_name":      "Acme Corp",
 		"company_email":     "info@acme.com",
@@ -863,6 +891,7 @@ func (s *B2BCompanyToolsSuite) TestUserGetByCustomerFillsBCCustomerIDWhenOmitted
 // --- b2b/companies/users/bulk_create ---
 
 func (s *B2BCompanyToolsSuite) TestUserBulkCreatePreview() {
+	s.expectSingleChannelStore()
 	res, err := s.callTool("b2b/companies/users/bulk_create", map[string]any{
 		"users_json": `[{"company_id":42,"email":"a@acme.com","first_name":"A","last_name":"One","role":1},{"company_id":42,"email":"b@acme.com","first_name":"B","last_name":"Two","role":2}]`,
 	})
@@ -874,6 +903,7 @@ func (s *B2BCompanyToolsSuite) TestUserBulkCreatePreview() {
 }
 
 func (s *B2BCompanyToolsSuite) TestUserBulkCreateConfirmed() {
+	s.expectSingleChannelStore()
 	s.mockBC.EXPECT().BulkCreateB2BUsers(gomock.Any(), gomock.Any()).Return([]bigcommerce.B2BNewUserID{
 		{UserID: 1, BCID: 101},
 		{UserID: 2, BCID: 102},

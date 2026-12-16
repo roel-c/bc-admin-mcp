@@ -185,8 +185,20 @@ type B2BUser struct {
 	Role         int             `json:"role"`
 	BCCustomerID int             `json:"bcCustomerId,omitempty"`
 	ExtraFields  []B2BExtraField `json:"extraFields,omitempty"`
-	CreatedAt    int64           `json:"createdAt,omitempty"`
-	UpdatedAt    int64           `json:"updatedAt,omitempty"`
+	// ChannelList is the B2B-side storefront access for this user (returned by
+	// GET /users and GET /users/{id}). This — not the BigCommerce customer's
+	// channel_ids — is what the Companies page "Storefront" column and Buyer
+	// Portal login are derived from, and the two can disagree.
+	ChannelList []B2BUserChannel `json:"channelList,omitempty"`
+	CreatedAt   int64            `json:"createdAt,omitempty"`
+	UpdatedAt   int64            `json:"updatedAt,omitempty"`
+}
+
+// B2BUserChannel is one entry of a B2B user's channelList.
+type B2BUserChannel struct {
+	ChannelID   int    `json:"channelId"`
+	ChannelName string `json:"channelName,omitempty"`
+	IconURL     string `json:"iconUrl,omitempty"`
 }
 
 // UnmarshalJSON accepts bcCustomerId and the alternate bcId field used by
@@ -232,6 +244,12 @@ type B2BUserUpdate struct {
 	LastName    string `json:"lastName,omitempty"`
 	PhoneNumber string `json:"phoneNumber,omitempty"`
 	Role        *int   `json:"role,omitempty"`
+	// ChannelIDs replaces the storefront channels the user can log in to
+	// (PUT /users/{id} accepts channelIds; originChannelId and companyId are
+	// read-only after creation). This is the only supported way to move an
+	// existing buyer between storefronts — PUT /companies/{id} has no channel
+	// field, and a company's storefronts are derived from its users.
+	ChannelIDs []int `json:"channelIds,omitempty"`
 }
 
 // ---- Address types ----

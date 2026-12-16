@@ -516,7 +516,7 @@ The `b2b/` root only registers when `BC_B2B_ENABLED=true`; it reuses the existin
 | `b2b/companies/users/get_by_customer` | R0 | Resolve the B2B user from a BigCommerce customer ID |
 | `b2b/companies/users/create` | R1 | Create buyer user (0=admin, 1=senior, 2=junior); optional MSF `origin_channel_id`/`channel_ids`; preview → **`confirmed`** |
 | `b2b/companies/users/bulk_create` | R1 | Create up to 10 users in one call; preview → **`confirmed`** |
-| `b2b/companies/users/update` | R1 | Update user name, phone, or role; preview → **`confirmed`** |
+| `b2b/companies/users/update` | R1 | Update user name, phone, role, or **`channel_ids`** (replaces storefront access; verified after write); preview → **`confirmed`** |
 | `b2b/companies/users/delete` | R2 | Remove user from the buyer portal; preview → **`confirmed`** |
 | `b2b/companies/users/extra_fields` | R0 | List user extra-field definitions |
 | `b2b/companies/addresses/list` | R0 | List company addresses; filter by billing/shipping/country |
