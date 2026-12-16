@@ -105,7 +105,7 @@ func (ct *CompanyTools) registerCompanyTools(reg *discovery.Registry) {
 		Tier:    middleware.TierR1,
 		Summary: "Create a new B2B company account with an initial admin user",
 		Tool: mcp.NewTool("b2b_companies_create",
-			mcp.WithDescription("Create a B2B company account. Also creates the admin user unless bc_customer_id is provided to link an existing BC customer. Required by the B2B API: company_name, company_email, company_phone, company_country, admin_first_name, admin_last_name, admin_email. On MSF stores, pass origin_channel_id and channel_ids to scope Buyer Portal channel access (omitting them lets B2B Edition apply its own defaults). Preview → confirm."),
+			mcp.WithDescription("Create a B2B company account. Also creates the admin user unless bc_customer_id is provided to link an existing BC customer. Required by the B2B API: company_name, company_email, company_phone, company_country, admin_first_name, admin_last_name, admin_email. On multi-storefront stores channel_ids is REQUIRED (rejected if omitted) because B2B Edition otherwise picks its own default storefront, and a company's storefront can only be corrected afterwards per user (b2b/companies/users/update channel_ids). Pass the storefront channelId(s) from b2b/channels/list. Preview → confirm."),
 			mcp.WithString("company_name", mcp.Description("Company name"), mcp.Required()),
 			mcp.WithString("company_email", mcp.Description("Company contact email."), mcp.Required()),
 			mcp.WithString("company_phone", mcp.Description("Company phone number."), mcp.Required()),
@@ -120,7 +120,7 @@ func (ct *CompanyTools) registerCompanyTools(reg *discovery.Registry) {
 			mcp.WithNumber("bc_customer_id", mcp.Description("Link existing BC customer as admin instead of creating a new user.")),
 			mcp.WithNumber("customer_group_id", mcp.Description("BigCommerce customer group ID to assign (Independent Companies behavior only — see b2b/companies/get's bc_group_id). Controls the company's buyer catalog visibility/pricing. Omit to use the store's default group; pass 0 for no group. Ignored on legacy Dependent Companies stores, which auto-provision their own group instead.")),
 			mcp.WithNumber("origin_channel_id", mcp.Description("MSF: storefront channel ID designated as the Company admin's origin channel.")),
-			mcp.WithArray("channel_ids", mcp.Description("MSF: storefront channel IDs where buyers can access this Company's Buyer Portal. Pass only the intended channel(s); omitting lets B2B Edition apply platform defaults."), mcp.Items(map[string]any{"type": "number"})),
+			mcp.WithArray("channel_ids", mcp.Description("Storefront channelIds (not B2B's internal id) where buyers can access this Company's Buyer Portal. Required on multi-storefront stores; pass only the intended channel(s)."), mcp.Items(map[string]any{"type": "number"})),
 			mcp.WithString("extra_fields_json", mcp.Description(`Optional JSON array of custom fields: [{"fieldName":"License No","fieldValue":"12345"}]. Use b2b/companies/extra_fields to discover required fields.`)),
 			mcp.WithBoolean("confirmed", mcp.Description("Pass true to create the company.")),
 		),
@@ -290,7 +290,15 @@ func (ct *CompanyTools) handleCompanyGet(ctx context.Context, request mcp.CallTo
 	if err != nil {
 		return shared.ToolError("failed to get B2B company %d: %v", id, err), nil
 	}
-	return shared.ToolJSON(map[string]any{"company": companyView(*co)})
+	view := companyView(*co)
+	// A company has no storefront field of its own; the Companies page
+	// "Storefront" column is derived from its users' channelList, so report
+	// the same union here. Best-effort: omitted if the user lookup fails.
+	if users, uerr := ct.bc.ListB2BUsers(ctx, fmt.Sprintf("companyId=%d", id)); uerr == nil {
+		view["storefronts"] = storefrontsFromUsers(users)
+		view["storefronts_note"] = "Derived from this company's users' B2B channelList. To move a company to another storefront, update each user with b2b/companies/users/update channel_ids."
+	}
+	return shared.ToolJSON(map[string]any{"company": view})
 }
 
 func (ct *CompanyTools) handleCompanyCreate(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -376,6 +384,10 @@ func (ct *CompanyTools) handleCompanyCreate(ctx context.Context, request mcp.Cal
 		return shared.ToolError("admin_first_name and admin_last_name are required by the B2B API"), nil
 	}
 
+	if err := ct.validateChannelSelection(ctx, "b2b/companies/create", payload.ChannelIDs, payload.OriginChannelID); err != nil {
+		return shared.ToolError("%s", err.Error()), nil
+	}
+
 	if !middleware.IsConfirmedFromArgs(args) {
 		return shared.ToolJSON(map[string]any{
 			"status":  "preview",
@@ -397,7 +409,19 @@ func (ct *CompanyTools) handleCompanyCreate(ctx context.Context, request mcp.Cal
 			co = full
 		}
 	}
-	return shared.ToolJSON(map[string]any{"status": "created", "company": companyView(*co)})
+	result := map[string]any{"status": "created", "company": companyView(*co)}
+	if len(payload.ChannelIDs) > 0 && co != nil && co.CompanyID > 0 {
+		// Verify what actually landed on the B2B side — a requested channel
+		// that B2B Edition did not honour is otherwise invisible.
+		if users, uerr := ct.bc.ListB2BUsers(ctx, fmt.Sprintf("companyId=%d", co.CompanyID)); uerr == nil {
+			result["storefronts"] = storefrontsFromUsers(users)
+			if bad := channelMismatches(users, payload.ChannelIDs); len(bad) > 0 {
+				result["channel_warning"] = fmt.Sprintf("Requested channel_ids %v but these users are on different storefronts. Fix with b2b/companies/users/update channel_ids.", payload.ChannelIDs)
+				result["channel_mismatches"] = bad
+			}
+		}
+	}
+	return shared.ToolJSON(result)
 }
 
 const maxCompanyBulkCreate = 10
@@ -427,6 +451,9 @@ func (ct *CompanyTools) handleCompanyBulkCreate(ctx context.Context, request mcp
 		}
 		if strings.TrimSpace(p.AdminEmail) == "" || strings.TrimSpace(p.AdminFirstName) == "" || strings.TrimSpace(p.AdminLastName) == "" {
 			return shared.ToolError("companies_json[%d]: admin_email, admin_first_name, and admin_last_name are required", i), nil
+		}
+		if err := ct.validateChannelSelection(ctx, fmt.Sprintf("companies_json[%d]", i), p.ChannelIDs, p.OriginChannelID); err != nil {
+			return shared.ToolError("%s", err.Error()), nil
 		}
 	}
 
@@ -884,14 +911,15 @@ func (ct *CompanyTools) registerUserTools(reg *discovery.Registry) {
 	reg.RegisterTool(&discovery.ToolDef{
 		Path:    "b2b/companies/users/update",
 		Tier:    middleware.TierR1,
-		Summary: "Update a buyer portal user's name, phone, or role",
+		Summary: "Update a buyer portal user's name, phone, role, or storefront channels",
 		Tool: mcp.NewTool("b2b_companies_users_update",
-			mcp.WithDescription("Update a B2B buyer portal user's profile or role. Preview → confirm."),
+			mcp.WithDescription("Update a B2B buyer portal user's profile, role, or storefront access. channel_ids REPLACES the storefronts the user can log in to and is the only way to move an existing account to a different storefront: a company's storefronts are derived from its users, and companies/update has no channel field. Changing the BigCommerce customer's channel_ids (customers/update) does NOT change this. Preview → confirm."),
 			mcp.WithNumber("user_id", mcp.Description("User ID"), mcp.Required()),
 			mcp.WithString("first_name", mcp.Description("New first name.")),
 			mcp.WithString("last_name", mcp.Description("New last name.")),
 			mcp.WithString("phone", mcp.Description("New phone.")),
 			mcp.WithNumber("role", mcp.Description("New role: 0=admin, 1=senior buyer, 2=junior buyer.")),
+			mcp.WithArray("channel_ids", mcp.Description("Storefront channelIds (not B2B's internal id) the user can log in to; replaces the current list. Use b2b/channels/list for valid values."), mcp.Items(map[string]any{"type": "number"})),
 			mcp.WithBoolean("confirmed", mcp.Description("Pass true to apply.")),
 		),
 		Handler: ct.handleUserUpdate,
@@ -1027,6 +1055,10 @@ func (ct *CompanyTools) handleUserCreate(ctx context.Context, request mcp.CallTo
 	}
 	payload.ExtraFields = extraFields
 
+	if err := ct.validateChannelSelection(ctx, "b2b/companies/users/create", payload.ChannelIDs, payload.OriginChannelID); err != nil {
+		return shared.ToolError("%s", err.Error()), nil
+	}
+
 	if !middleware.IsConfirmedFromArgs(args) {
 		return shared.ToolJSON(map[string]any{
 			"status":  "preview",
@@ -1040,8 +1072,18 @@ func (ct *CompanyTools) handleUserCreate(ctx context.Context, request mcp.CallTo
 	if err != nil {
 		return shared.ToolError("failed to create B2B user: %v", err), nil
 	}
+	if len(payload.ChannelIDs) > 0 && len(u.ChannelList) == 0 && u.ID > 0 {
+		// The create response is sparse; re-fetch to see the stored channelList.
+		if full, gerr := ct.bc.GetB2BUser(ctx, u.ID); gerr == nil && full != nil {
+			u = full
+		}
+	}
 	enriched := ct.enrichUsersWithBCCustomerIDs(ctx, []bigcommerce.B2BUser{*u})
-	return shared.ToolJSON(map[string]any{"status": "created", "user": userView(enriched[0])})
+	result := map[string]any{"status": "created", "user": userView(enriched[0])}
+	if bad := channelMismatches(enriched, payload.ChannelIDs); len(bad) > 0 {
+		result["channel_warning"] = fmt.Sprintf("Requested channel_ids %v but the user is on %v. Fix with b2b/companies/users/update channel_ids.", payload.ChannelIDs, bad[0]["channel_ids"])
+	}
+	return shared.ToolJSON(result)
 }
 
 func (ct *CompanyTools) handleUserUpdate(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -1070,25 +1112,56 @@ func (ct *CompanyTools) handleUserUpdate(ctx context.Context, request mcp.CallTo
 		patch.Role = &r
 		hasField = true
 	}
+	if ids, perr := parseB2BChannelIDsArg(args, "channel_ids"); perr != nil {
+		return shared.ToolError("%s", perr.Error()), nil
+	} else if _, present := args["channel_ids"]; present {
+		if len(ids) == 0 {
+			return shared.ToolError("channel_ids must contain at least one channelId (it replaces the user's storefront access)"), nil
+		}
+		if verr := ct.validateChannelSelection(ctx, "b2b/companies/users/update", ids, 0); verr != nil {
+			return shared.ToolError("%s", verr.Error()), nil
+		}
+		patch.ChannelIDs = ids
+		hasField = true
+	}
 	if !hasField {
 		return shared.ToolError("at least one field must be provided"), nil
 	}
 
 	if !middleware.IsConfirmedFromArgs(args) {
-		return shared.ToolJSON(map[string]any{
+		preview := map[string]any{
 			"status":  "preview",
 			"action":  "update_b2b_user",
 			"user_id": uid,
 			"patch":   patch,
 			"message": "Pass confirmed=true to apply.",
-		})
+		}
+		if len(patch.ChannelIDs) > 0 {
+			if cur, gerr := ct.bc.GetB2BUser(ctx, uid); gerr == nil && cur != nil {
+				preview["current_channel_ids"] = userChannelIDs(*cur)
+			}
+			preview["message"] = "channel_ids REPLACES the user's storefront access. Pass confirmed=true to apply."
+		}
+		return shared.ToolJSON(preview)
 	}
 
 	u, err := ct.bc.UpdateB2BUser(ctx, uid, patch)
 	if err != nil {
 		return shared.ToolError("failed to update B2B user %d: %v", uid, err), nil
 	}
-	return shared.ToolJSON(map[string]any{"status": "updated", "user": userView(*u)})
+	result := map[string]any{"status": "updated"}
+	if len(patch.ChannelIDs) > 0 {
+		// Re-read: the PUT response may not carry channelList, and B2B Edition
+		// can silently keep the old value. Report what is actually stored.
+		if full, gerr := ct.bc.GetB2BUser(ctx, uid); gerr == nil && full != nil {
+			u = full
+		}
+		if bad := channelMismatches([]bigcommerce.B2BUser{*u}, patch.ChannelIDs); len(bad) > 0 {
+			result["channel_warning"] = fmt.Sprintf("Requested channel_ids %v but the user is on %v after the update.", patch.ChannelIDs, bad[0]["channel_ids"])
+		}
+	}
+	result["user"] = userView(*u)
+	return shared.ToolJSON(result)
 }
 
 func (ct *CompanyTools) handleUserDelete(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -1167,6 +1240,9 @@ func (ct *CompanyTools) handleUserBulkCreate(ctx context.Context, request mcp.Ca
 		}
 		if strings.TrimSpace(p.Email) == "" {
 			return shared.ToolError("users_json[%d]: email is required", i), nil
+		}
+		if err := ct.validateChannelSelection(ctx, fmt.Sprintf("users_json[%d]", i), p.ChannelIDs, p.OriginChannelID); err != nil {
+			return shared.ToolError("%s", err.Error()), nil
 		}
 	}
 
@@ -1557,6 +1633,13 @@ func userView(u bigcommerce.B2BUser) map[string]any {
 	}
 	if len(u.ExtraFields) > 0 {
 		v["extra_fields"] = u.ExtraFields
+	}
+	if len(u.ChannelList) > 0 {
+		chs := make([]map[string]any, len(u.ChannelList))
+		for i, ch := range u.ChannelList {
+			chs[i] = map[string]any{"channel_id": ch.ChannelID, "name": ch.ChannelName}
+		}
+		v["channels"] = chs
 	}
 	return v
 }

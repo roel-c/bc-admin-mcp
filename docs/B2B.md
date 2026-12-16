@@ -74,7 +74,7 @@ BigCommerce documents 11 server-to-server resource families:
 | `b2b/companies/users/get_by_customer` | R0 | Resolve the B2B user from a BigCommerce customer ID (always returns that ID as `bc_customer_id`) |
 | `b2b/companies/users/create` | R1 | Create buyer portal user (supports `extra_fields_json`, MSF `origin_channel_id`/`channel_ids`) |
 | `b2b/companies/users/bulk_create` | R1 | Create up to 10 users in one call (`users_json`; per-row MSF channel fields supported) |
-| `b2b/companies/users/update` | R1 | Update name, phone, role |
+| `b2b/companies/users/update` | R1 | Update name, phone, role, and **`channel_ids`** (replaces the user's storefront access — the only way to move an existing account to another storefront) |
 | `b2b/companies/users/delete` | R2 | Remove from buyer portal (BC customer preserved) |
 | `b2b/companies/users/extra_fields` | R0 | List user extra-field definitions |
 
@@ -150,6 +150,13 @@ BigCommerce documents 11 server-to-server resource families:
 1. Create the underlying BigCommerce customers first via `customers/create` with `origin_channel_id` and `channel_ids` set to the target storefront channel.
 2. Pass those IDs into `b2b/companies/create` or `b2b/companies/users/create` / `bulk_create` as `bc_customer_id`.
 3. Also pass B2B Edition's own `origin_channel_id` / `channel_ids` on company and user create (maps to API `originChannelId` / `channelIds`). These control Buyer Portal **Channel Access**. Omitting them lets B2B Edition apply platform defaults — live-observed on MSF stores to expand linked BC customers' `channel_ids` to include an extra B2B-enabled storefront. The B2B Create Company User API marks `channelIds` as required.
+
+**Where a company's storefront actually lives (learned the hard way):** B2B Edition has **no company-level storefront field**. `POST /companies` accepts `channelIds`/`originChannelId` only at creation, `PUT /companies/{id}` ignores them, and there is no `/companies/{id}/channels` endpoint. The Companies page "Storefront" column is derived from the company's **users' `channelList`** (`GET /users`, `GET /users/{id}`: `[{channelId, channelName}]`). Consequences:
+
+- A BigCommerce customer's `channel_ids` (`customers/get|update`) and a B2B user's `channelList` are **separate records and can disagree**. Fixing the BC customer does not move the B2B user. Always verify with `b2b/companies/users/get|list` (`channels`) or `b2b/companies/get` (`storefronts`, derived), never from the customer record.
+- To repair an account on the wrong storefront, call `b2b/companies/users/update` with `channel_ids` for **each** user (admin included). `channel_ids` replaces the list; `originChannelId` and `companyId` are read-only on a user. Re-read afterwards — the tool reports `channel_warning` if the stored list differs from the request.
+- `channel_ids` takes the BigCommerce **`channelId`** (e.g. `1741970`), not B2B's internal channel `id` (e.g. `2933`) shown beside it in `b2b/channels/list`. The tools reject the internal id with a hint.
+- Guardrails: on a store with more than one B2B channel, `b2b/companies/create`, `bulk_create`, `users/create` and `users/bulk_create` **reject calls that omit `channel_ids`** (B2B Edition would otherwise pick its own default, e.g. the wrong storefront). Unknown channel ids are rejected, and created companies/users are re-read to flag a mismatch. If `GET /channels` is unavailable the guard fails open. `b2b/channels/list` can return empty `name`s — use `catalog/channels/list` for storefront names.
 
 Operationally, any future **D2C or B2B surface check** in an MSF store should begin with an explicit question: which storefront channel or channels should own the test data? `catalog/channels/list` with `active_only: true` is the reliable human-readable source for working channel names; `b2b/channels/list` confirms which storefront channels B2B Edition sees (B2B runs only).
 
