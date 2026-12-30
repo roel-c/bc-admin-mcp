@@ -55,6 +55,8 @@ type graphqlResponse struct {
 // object, or a GraphQLError / APIError when the call fails.
 func (c *Client) DoGraphQL(ctx context.Context, query string, variables map[string]any) (json.RawMessage, error) {
 	payload := graphqlRequest{Query: query, Variables: variables}
+	// Every GraphQL call is a POST, but a query only reads.
+	ctx = withReplaySafe(ctx, !strings.HasPrefix(strings.TrimSpace(query), "mutation"))
 	resp, body, err := c.Do(ctx, http.MethodPost, c.graphqlURL(), payload)
 	if err != nil {
 		// BC may return HTTP 400 with a GraphQL errors payload for schema/variable

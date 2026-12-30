@@ -54,6 +54,10 @@ func sampleConvertibleQuote(email string, companyID int, withShipping bool) map[
 }
 
 func (s *B2BCompanyToolsSuite) expectSuccessfulQuoteConvert(quoteID, orderID, customerID int) {
+	s.expectQuoteConvert(quoteID, orderID, customerID, nil)
+}
+
+func (s *B2BCompanyToolsSuite) expectQuoteConvert(quoteID, orderID, customerID int, assignErr error) {
 	s.mockCheckout.EXPECT().UpdateCart(gomock.Any(), "cart-abc", bigcommerce.CartUpdate{CustomerID: customerID}).
 		Return(&bigcommerce.Cart{ID: "cart-abc", CustomerID: customerID}, nil)
 	s.mockCheckout.EXPECT().GetCart(gomock.Any(), "cart-abc", false).Return(&bigcommerce.Cart{
@@ -82,7 +86,7 @@ func (s *B2BCompanyToolsSuite) expectSuccessfulQuoteConvert(quoteID, orderID, cu
 		Return(&bigcommerce.CheckoutOrderResult{ID: orderID}, nil)
 	s.mockCheckout.EXPECT().UpdateOrderStatus(gomock.Any(), orderID, 7).
 		Return(&bigcommerce.Order{}, nil)
-	s.mockBC.EXPECT().AssignB2BQuoteToOrder(gomock.Any(), quoteID, orderID).Return(nil)
+	s.mockBC.EXPECT().AssignB2BQuoteToOrder(gomock.Any(), quoteID, orderID).Return(assignErr)
 }
 
 func (s *B2BCompanyToolsSuite) TestQuoteConvertToOrderPreview() {
@@ -133,6 +137,31 @@ func (s *B2BCompanyToolsSuite) TestQuoteConvertToOrderConfirmSuccess() {
 	row := converted[0].(map[string]any)
 	s.Equal(float64(10), row["quote_id"])
 	s.Equal(float64(501), row["order_id"])
+}
+
+// Once the order exists, converting the same quote again would duplicate it, so
+// the failure must name the order and say not to repeat the call.
+func (s *B2BCompanyToolsSuite) TestQuoteConvertToOrderReportsOrderWhenLinkingFails() {
+	email := "ripley@nostromo.test"
+	s.mockBC.EXPECT().GetB2BQuote(gomock.Any(), 10).Return(sampleConvertibleQuote(email, 42, true), nil)
+	s.mockBC.EXPECT().GenerateB2BQuoteCheckout(gomock.Any(), 10).Return(map[string]any{
+		"cartId": "cart-abc",
+	}, nil)
+	s.mockDeleter.EXPECT().SearchCustomers(gomock.Any(), map[string]string{"email:in": email}).
+		Return([]bigcommerce.Customer{{ID: 9001, Email: email}}, nil)
+	s.expectQuoteConvert(10, 501, 9001, errors.New("upstream returned status 502"))
+
+	res, err := s.callTool("b2b/quotes/convert_to_order", map[string]any{
+		"quote_ids": []any{float64(10)},
+		"confirmed": true,
+	})
+	s.NoError(err)
+	data := s.parseJSON(res)
+	s.Equal("failed", data["status"])
+	failure := data["failures"].([]any)[0].(map[string]any)["error"].(string)
+	s.Contains(failure, "order 501 was created")
+	s.Contains(failure, "Do not convert quote 10 again")
+	s.Contains(failure, "502")
 }
 
 func (s *B2BCompanyToolsSuite) TestQuoteConvertToOrderResolvesCustomerViaCompanyUsers() {

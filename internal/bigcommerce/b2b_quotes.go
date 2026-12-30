@@ -115,7 +115,7 @@ func (c *B2BClient) ExportB2BQuotePDF(ctx context.Context, quoteID int, currency
 	if currency != nil {
 		body["currency"] = currency
 	}
-	respBody, err := c.B2BPost(ctx, fmt.Sprintf("rfq/%d/pdf-export", quoteID), body)
+	respBody, err := c.B2BPost(withReplaySafe(ctx, true), fmt.Sprintf("rfq/%d/pdf-export", quoteID), body)
 	if err != nil {
 		return nil, fmt.Errorf("export B2B quote %d pdf: %w", quoteID, err)
 	}

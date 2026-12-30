@@ -121,6 +121,7 @@ func (c *B2BClient) url(path string) string {
 
 // Do executes an HTTP request against the B2B Edition API with throttling
 // and exponential-backoff retry on transient errors.
+// Like the core client, it never repeats an unconfirmed POST. See retry.go.
 func (c *B2BClient) Do(ctx context.Context, method, url string, body any) ([]byte, error) {
 	var bodyBytes []byte
 	if body != nil {
@@ -131,6 +132,11 @@ func (c *B2BClient) Do(ctx context.Context, method, url string, body any) ([]byt
 		}
 	}
 
+	return c.doBytes(ctx, method, url, bodyBytes, "application/json")
+}
+
+// doBytes runs the request/retry loop for an already-encoded body.
+func (c *B2BClient) doBytes(ctx context.Context, method, url string, bodyBytes []byte, contentType string) ([]byte, error) {
 	newReqBody := func() io.Reader {
 		if bodyBytes == nil {
 			return nil
@@ -138,6 +144,7 @@ func (c *B2BClient) Do(ctx context.Context, method, url string, body any) ([]byt
 		return bytes.NewReader(bodyBytes)
 	}
 
+	canReplay := replaySafe(ctx, method)
 	var lastErr error
 	for attempt := range c.maxRetries {
 		// Throttle
@@ -153,12 +160,15 @@ func (c *B2BClient) Do(ctx context.Context, method, url string, body any) ([]byt
 		}
 		req.Header.Set("X-Auth-Token", c.authToken)
 		req.Header.Set("X-Store-Hash", c.storeHash)
-		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Content-Type", contentType)
 		req.Header.Set("Accept", "application/json")
 
 		resp, err := c.httpClient.Do(req)
 		if err != nil {
 			lastErr = fmt.Errorf("B2B request failed: %w", err)
+			if !canReplay && !neverSent(err) {
+				return nil, &UncertainWriteError{Method: method, Err: lastErr}
+			}
 			c.backoff(ctx, attempt)
 			continue
 		}
@@ -167,6 +177,9 @@ func (c *B2BClient) Do(ctx context.Context, method, url string, body any) ([]byt
 		resp.Body.Close()
 		if err != nil {
 			lastErr = fmt.Errorf("read B2B response: %w", err)
+			if !canReplay {
+				return nil, &UncertainWriteError{Method: method, Err: lastErr}
+			}
 			continue
 		}
 
@@ -183,6 +196,9 @@ func (c *B2BClient) Do(ctx context.Context, method, url string, body any) ([]byt
 				StatusCode: resp.StatusCode,
 			}
 			c.logger.Warn("B2B server error", "status", resp.StatusCode, "attempt", attempt+1)
+			if !canReplay {
+				return nil, &UncertainWriteError{Method: method, Err: lastErr}
+			}
 			c.backoff(ctx, attempt)
 		default:
 			return nil, &APIError{
@@ -257,64 +273,7 @@ func (c *B2BClient) B2BPostMultipart(ctx context.Context, path, fieldName, fileN
 	if err := w.Close(); err != nil {
 		return nil, fmt.Errorf("close multipart writer: %w", err)
 	}
-	bodyBytes := buf.Bytes()
-
-	reqURL := c.url(path)
-	var lastErr error
-	for attempt := range c.maxRetries {
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-c.throttle:
-		}
-
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, reqURL, bytes.NewReader(bodyBytes))
-		if err != nil {
-			return nil, fmt.Errorf("create B2B multipart request: %w", err)
-		}
-		req.Header.Set("X-Auth-Token", c.authToken)
-		req.Header.Set("X-Store-Hash", c.storeHash)
-		req.Header.Set("Content-Type", contentType)
-		req.Header.Set("Accept", "application/json")
-
-		resp, err := c.httpClient.Do(req)
-		if err != nil {
-			lastErr = fmt.Errorf("B2B multipart request failed: %w", err)
-			c.backoff(ctx, attempt)
-			continue
-		}
-
-		respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBodyBytes))
-		resp.Body.Close()
-		if err != nil {
-			lastErr = fmt.Errorf("read B2B response: %w", err)
-			continue
-		}
-
-		switch {
-		case resp.StatusCode >= 200 && resp.StatusCode < 300:
-			return respBody, nil
-		case resp.StatusCode == 429:
-			c.logger.Warn("B2B rate limited", "attempt", attempt+1)
-			c.backoff(ctx, attempt)
-			lastErr = fmt.Errorf("B2B rate limited (429)")
-		case resp.StatusCode >= 500:
-			lastErr = &UpstreamError{
-				Service:    "BigCommerce B2B API",
-				StatusCode: resp.StatusCode,
-			}
-			c.logger.Warn("B2B server error", "status", resp.StatusCode, "attempt", attempt+1)
-			c.backoff(ctx, attempt)
-		default:
-			return nil, &APIError{
-				StatusCode: resp.StatusCode,
-				Body:       respBody,
-				Path:       reqURL,
-				Method:     http.MethodPost,
-			}
-		}
-	}
-	return nil, fmt.Errorf("B2B max retries (%d) exceeded: %w", c.maxRetries, lastErr)
+	return c.doBytes(ctx, http.MethodPost, c.url(path), buf.Bytes(), contentType)
 }
 
 // B2BGetAll fetches all pages of a B2B Edition list endpoint using the

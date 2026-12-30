@@ -25,7 +25,7 @@ func (ct *CompanyTools) registerQuoteConvertTools(reg *discovery.Registry) {
 		Tier:    middleware.TierR2,
 		Summary: "Convert up to 10 quotes into BigCommerce orders (stops at Ordered; no invoice/payment)",
 		Tool: mcp.NewTool("b2b_quotes_convert_to_order",
-			mcp.WithDescription("Convert up to 10 B2B quotes into BigCommerce orders in one preview→confirm. Each quote runs a multi-call checkout pipeline (~8–12 BC API round-trips); prefer ≤3–5 quote_ids per confirmed call — larger batches may hit MCP client timeouts while work continues server-side. Already-ordered quotes (status 4 / bcOrderId set) are returned as already_converted without re-checkout (safe to retry after a timeout). Server-side: ensure quote shipping → generate checkout cart → resolve buyer customer_id → billing/consignment → convert → update_status (default 7 Awaiting Payment) → assign quote to order. Optional payment_method stamps the order after convert. Stops at orders/Ordered quotes — does NOT create invoices or payment records (use b2b/invoices/create_from_orders and b2b/payment_records/create_offline separately when asked). Partial failures report partial_success."),
+			mcp.WithDescription("Convert up to 10 B2B quotes into BigCommerce orders in one preview→confirm. Each quote runs a multi-call checkout pipeline (~8–12 BC API round-trips); prefer ≤3–5 quote_ids per confirmed call — larger batches may hit MCP client timeouts while work continues server-side. Already-ordered quotes (status 4 / bcOrderId set) are returned as already_converted without re-checkout. After a timeout, look for a new order before converting the same quote again: an order can exist before its quote is linked. Server-side: ensure quote shipping → generate checkout cart → resolve buyer customer_id → billing/consignment → convert → update_status (default 7 Awaiting Payment) → assign quote to order. Optional payment_method stamps the order after convert. Stops at orders/Ordered quotes — does NOT create invoices or payment records (use b2b/invoices/create_from_orders and b2b/payment_records/create_offline separately when asked). Partial failures report partial_success."),
 			mcp.WithArray("quote_ids", mcp.Description("BigCommerce B2B quote IDs (positive integers, max 10). Prefer ≤3–5 per call to avoid MCP client timeouts."), mcp.Required(), mcp.Items(map[string]any{"type": "number"})),
 			mcp.WithString("shipping_method_id", mcp.Description("Optional quote shipping method id. When omitted, uses the quote's existing method or picks Free Shipping / first available rate.")),
 			mcp.WithNumber("status_id", mcp.Description("Order status after convert (default 7 Awaiting Payment). Required to leave Incomplete.")),
@@ -220,22 +220,32 @@ func (ct *CompanyTools) convertQuoteToOrder(ctx context.Context, quoteID int, op
 	orderID := orderResult.ID
 
 	if _, err := ct.checkout.UpdateOrderStatus(ctx, orderID, opts.statusID); err != nil {
-		return 0, false, fmt.Errorf("update order status: %w", err)
+		return 0, false, unfinishedConversionError(quoteID, orderID, "update order status", err)
 	}
 	if opts.paymentMethod != "" {
 		payload, _ := json.Marshal(map[string]string{"payment_method": opts.paymentMethod})
 		if _, err := ct.checkout.UpdateOrder(ctx, orderID, payload); err != nil {
-			return 0, false, fmt.Errorf("set payment_method: %w", err)
+			return 0, false, unfinishedConversionError(quoteID, orderID, "set payment_method", err)
 		}
 	}
 	if err := ct.bc.AssignB2BQuoteToOrder(ctx, quoteID, orderID); err != nil {
-		return 0, false, fmt.Errorf("assign quote to order: %w", err)
+		return 0, false, unfinishedConversionError(quoteID, orderID, "assign quote to order", err)
 	}
 	return orderID, false, nil
 }
 
+// unfinishedConversionError reports a failure after the order was created. The
+// quote isn't linked yet, so converting it again would create a second order.
+func unfinishedConversionError(quoteID, orderID int, step string, err error) error {
+	return fmt.Errorf(
+		"order %d was created, but the step %q failed: %w. Do not convert quote %d again, because that would create a second order. "+
+			"Finish this one with orders/management/update_status and b2b/quotes/assign_to_order",
+		orderID, step, err, quoteID,
+	)
+}
+
 // quoteAlreadyConvertedOrderID returns the BigCommerce order ID when the quote
-// already has bcOrderId set (Ordered). Safe for retries after MCP client timeouts.
+// already has bcOrderId set (Ordered).
 func quoteAlreadyConvertedOrderID(quote map[string]any) (int, bool) {
 	if quote == nil {
 		return 0, false

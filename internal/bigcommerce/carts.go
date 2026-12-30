@@ -251,7 +251,7 @@ func (c *Client) DeleteCartItem(ctx context.Context, cartID, itemID string) (*Ca
 
 // CreateCartRedirectURLs generates checkout redirect URLs via POST /v3/carts/{id}/redirect_urls.
 func (c *Client) CreateCartRedirectURLs(ctx context.Context, cartID string) (*CartRedirectURLs, error) {
-	body, err := c.Post(ctx, fmt.Sprintf("carts/%s/redirect_urls", cartID), struct{}{})
+	body, err := c.Post(withReplaySafe(ctx, true), fmt.Sprintf("carts/%s/redirect_urls", cartID), struct{}{})
 	if err != nil {
 		return nil, fmt.Errorf("create cart %s redirect URLs: %w", cartID, err)
 	}

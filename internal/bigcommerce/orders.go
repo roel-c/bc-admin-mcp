@@ -121,7 +121,9 @@ func (c *Client) UpdateOrder(ctx context.Context, orderID int, payload json.RawM
 	if len(payload) == 0 {
 		return nil, fmt.Errorf("order update payload is required")
 	}
-	body, err := c.PutV2(ctx, fmt.Sprintf("orders/%d", orderID), json.RawMessage(payload))
+	// Products sent without an id are added to the order, so repeating this PUT
+	// could add them twice.
+	body, err := c.PutV2(withReplaySafe(ctx, false), fmt.Sprintf("orders/%d", orderID), json.RawMessage(payload))
 	if err != nil {
 		return nil, fmt.Errorf("update order %d: %w", orderID, err)
 	}
@@ -778,7 +780,7 @@ func (c *Client) CreateOrderRefundQuote(ctx context.Context, orderID int, payloa
 	if len(payload) == 0 {
 		return nil, fmt.Errorf("refund quote payload is required")
 	}
-	body, err := c.Post(ctx, fmt.Sprintf("orders/%d/payment_actions/refund_quotes", orderID), json.RawMessage(payload))
+	body, err := c.Post(withReplaySafe(ctx, true), fmt.Sprintf("orders/%d/payment_actions/refund_quotes", orderID), json.RawMessage(payload))
 	if err != nil {
 		return nil, fmt.Errorf("create refund quote for order %d: %w", orderID, err)
 	}

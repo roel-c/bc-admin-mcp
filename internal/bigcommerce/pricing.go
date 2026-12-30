@@ -65,7 +65,7 @@ func (c *Client) GetPricingProducts(ctx context.Context, req PricingProductsRequ
 	if len(req.Items) > MaxPricingItems {
 		return nil, fmt.Errorf("at most %d items per pricing request", MaxPricingItems)
 	}
-	body, err := c.Post(ctx, "pricing/products", req)
+	body, err := c.Post(withReplaySafe(ctx, true), "pricing/products", req)
 	if err != nil {
 		return nil, fmt.Errorf("get pricing products: %w", err)
 	}

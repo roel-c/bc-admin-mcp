@@ -117,6 +117,9 @@ func (c *Client) v2URL(path string) string {
 }
 
 // Do executes an HTTP request with throttling, rate-limit awareness, and retry.
+// A 429 is always retried, because BigCommerce rejected the request unprocessed.
+// After a timeout or 5xx, only requests that are safe to repeat are retried;
+// others return an UncertainWriteError. See retry.go.
 func (c *Client) Do(ctx context.Context, method, url string, body any) (*http.Response, []byte, error) {
 	// Marshal once upfront; rewind a single reader on each retry instead of
 	// re-marshaling (and silently discarding errors) inside the retry loop.
@@ -170,6 +173,7 @@ func (c *Client) doBytes(ctx context.Context, method, url string, bodyBytes []by
 		return bytes.NewReader(bodyBytes)
 	}
 
+	canReplay := replaySafe(ctx, method)
 	var lastErr error
 	for attempt := range c.cfg.MaxRetries {
 		if err := c.waitForQuota(ctx); err != nil {
@@ -187,6 +191,9 @@ func (c *Client) doBytes(ctx context.Context, method, url string, bodyBytes []by
 		resp, err := c.httpClient.Do(req)
 		if err != nil {
 			lastErr = fmt.Errorf("request failed: %w", err)
+			if !canReplay && !neverSent(err) {
+				return nil, nil, &UncertainWriteError{Method: method, Err: lastErr}
+			}
 			c.backoff(ctx, attempt)
 			continue
 		}
@@ -195,6 +202,9 @@ func (c *Client) doBytes(ctx context.Context, method, url string, bodyBytes []by
 		resp.Body.Close()
 		if err != nil {
 			lastErr = fmt.Errorf("read response: %w", err)
+			if !canReplay {
+				return nil, nil, &UncertainWriteError{Method: method, Err: lastErr}
+			}
 			continue
 		}
 
@@ -219,6 +229,9 @@ func (c *Client) doBytes(ctx context.Context, method, url string, bodyBytes []by
 				"status", resp.StatusCode,
 				"attempt", attempt+1,
 			)
+			if !canReplay {
+				return nil, nil, &UncertainWriteError{Method: method, Err: lastErr}
+			}
 			c.backoff(ctx, attempt)
 		default:
 			return resp, respBody, &APIError{
