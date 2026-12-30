@@ -16,12 +16,13 @@ import (
 )
 
 // ToolDef is a registered tool with its handler and metadata, kept internal
-// to the registry. Only stubs are exposed to the LLM via the meta-tools.
+// to the registry. Listings and searches expose stubs only; the description and
+// input schema are returned when discover_tools is given the exact tool path.
 type ToolDef struct {
 	Path        string          // e.g. "catalog/products/search"
 	Tier        middleware.Tier // R0-R4 from docs/DEVELOPMENT.md
 	Summary     string          // <=150 chars, shown in discover_tools
-	Description string          // Full description, shown on execute
+	Description string          // Full description, shown for an exact tool path
 	Tool        mcp.Tool        // Full MCP tool definition with schema
 	Handler     server.ToolHandlerFunc
 }
@@ -109,8 +110,8 @@ func (r *Registry) validateConfirmedParam(def *ToolDef) {
 
 // Discover returns the children of a category path as lightweight stubs.
 // If path is empty, returns root-level categories.
-// If path is a registered tool, returns a single-element stub for that tool
-// (deep-link — skip parent drill-down when the full path is already known).
+// If path is a registered tool, returns a single entry with the tool's full
+// description and input schema. Listings stay stub-only to keep them small.
 func (r *Registry) Discover(path string) ([]DiscoveryEntry, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -120,11 +121,19 @@ func (r *Registry) Discover(path string) ([]DiscoveryEntry, error) {
 	}
 
 	if tool, ok := r.tools[path]; ok {
+		// Some domains put the full text on the MCP tool only.
+		description := tool.Description
+		if description == "" {
+			description = tool.Tool.Description
+		}
 		return []DiscoveryEntry{{
 			Path:    tool.Path,
 			Type:    "tool",
 			Summary: tool.Summary,
 			Tier:    string(tool.Tier),
+
+			Description: description,
+			InputSchema: &tool.Tool.InputSchema,
 		}}, nil
 	}
 
@@ -229,12 +238,16 @@ func parentPath(path string) string {
 	return path[:idx]
 }
 
-// DiscoveryEntry is the lightweight stub returned by discover_tools.
+// DiscoveryEntry is one result of discover_tools. Description and InputSchema
+// are set only when a single tool was requested by its exact path.
 type DiscoveryEntry struct {
 	Path    string `json:"path"`
 	Type    string `json:"type"`
 	Summary string `json:"summary"`
 	Tier    string `json:"tier,omitempty"`
+
+	Description string               `json:"description,omitempty"`
+	InputSchema *mcp.ToolInputSchema `json:"input_schema,omitempty"`
 }
 
 // MetaTools returns the two MCP tools that implement progressive disclosure:
@@ -246,7 +259,7 @@ func (r *Registry) MetaTools(tierEnforcer *middleware.TierEnforcer) []server.Ser
 				mcp.WithDescription(
 					"Navigate or search the BigCommerce tool hierarchy. "+
 						"Empty path → root categories. Category path → children. "+
-						"Tool path → that tool stub (deep-link). "+
+						"Tool path → that tool's full description and input_schema: use it to look up arguments before calling an unfamiliar tool. "+
 						"Pass query to search paths/summaries (optional path scopes the search). "+
 						"Unknown paths return did-you-mean suggestions.",
 				),
@@ -274,7 +287,7 @@ func (r *Registry) MetaTools(tierEnforcer *middleware.TierEnforcer) []server.Ser
 				mcp.WithDescription(
 					"Execute a BigCommerce tool by its full path. "+
 						"For known playbook paths (e.g. catalog/channels/list) call directly; "+
-						"otherwise use discover_tools (path drill-down or query search) first.",
+						"otherwise find it with discover_tools, then pass its exact path to discover_tools to see its arguments.",
 				),
 				mcp.WithString("tool_path",
 					mcp.Description("Full tool path, e.g. 'catalog/products/search'"),

@@ -195,6 +195,47 @@ func (s *MetaToolSuite) TestDiscoverToolPathDeepLink() {
 	s.Equal("tool", entries[0].(map[string]any)["type"])
 }
 
+func (s *MetaToolSuite) TestDiscoverToolPathReturnsArguments() {
+	result, err := s.callDiscover("catalog/products/update")
+	s.NoError(err)
+	s.False(result.IsError)
+
+	entry := s.parseJSON(result).([]any)[0].(map[string]any)
+	s.Equal("Update products", entry["description"])
+	schema := entry["input_schema"].(map[string]any)
+	s.Contains(schema["properties"], "confirmed")
+}
+
+func (s *MetaToolSuite) TestDiscoverToolPathFallsBackToMCPDescription() {
+	s.registry.RegisterTool(&discovery.ToolDef{
+		Path:    "orders/list",
+		Tier:    middleware.TierR0,
+		Summary: "List orders",
+		Tool:    toolWithoutConfirmed("list", "Full text on the MCP tool"),
+	})
+	entries, err := s.registry.Discover("orders/list")
+	s.NoError(err)
+	s.Equal("Full text on the MCP tool", entries[0].Description)
+}
+
+// Listings and searches must stay stub-only, or browsing would cost as much as
+// registering every tool up front.
+func (s *MetaToolSuite) TestListingsAndSearchesOmitArguments() {
+	listed, err := s.callDiscover("catalog/products")
+	s.NoError(err)
+	searched, err := s.callDiscoverQuery("products", "")
+	s.NoError(err)
+
+	for _, result := range []*mcp.CallToolResult{listed, searched} {
+		entries := s.parseJSON(result).([]any)
+		s.NotEmpty(entries)
+		for _, e := range entries {
+			s.NotContains(e, "input_schema")
+			s.NotContains(e, "description")
+		}
+	}
+}
+
 func (s *MetaToolSuite) TestDiscoverUnknownPathSuggests() {
 	result, err := s.callDiscover("products")
 	s.NoError(err)
