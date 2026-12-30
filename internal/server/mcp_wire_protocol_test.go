@@ -8,7 +8,7 @@ package bcserver
 // marshaling, content serialization). That leaves a real gap: a bug in how
 // discover_tools/execute_tool are wired to the mcp-go transport would not be
 // caught by any automated test, only by a human manually driving the built
-// binary (see docs/ARCHITECTURE.md §9, "Integration Tests (gap)").
+// binary (see "Testing" in docs/ARCHITECTURE.md).
 //
 // These tests close that gap using mcp-go's in-process client transport
 // (client.NewInProcessClient), which talks to a real *server.MCPServer
@@ -19,7 +19,7 @@ package bcserver
 // Keeping it hermetic is intentional: this suite runs on every `go test
 // ./...`, including CI, so it must never depend on live credentials or
 // network access — that is what the manual/live Full Surface Check
-// (docs/WORKFLOW.md §10) is for.
+// (docs/SURFACE-CHECK.md) is for.
 
 import (
 	"context"
@@ -121,8 +121,7 @@ func TestMCPWireProtocol_DiscoverToolsRootMatchesDocumentedRoots(t *testing.T) {
 }
 
 // TestMCPWireProtocol_DiscoverToolsDrillDown exercises the two-level drill
-// documented in README.md's Quick Start and docs/ARCHITECTURE.md §9's
-// "Manual Drill — Discovery": category -> subcategory -> tool stubs with a
+// documented in docs/AGENT.md: category -> subcategory -> tool stubs with a
 // tier, over the real transport.
 func TestMCPWireProtocol_DiscoverToolsDrillDown(t *testing.T) {
 	c := newWireTestClient(t)
@@ -142,6 +141,22 @@ func TestMCPWireProtocol_DiscoverToolsDrillDown(t *testing.T) {
 		}
 	}
 	require.True(t, sawTool, "catalog/products should contain at least one leaf tool over the wire")
+}
+
+// TestMCPWireProtocol_DiscoverToolPathReturnsArguments checks that a client can
+// read a real tool's arguments over the wire by asking for its exact path.
+func TestMCPWireProtocol_DiscoverToolPathReturnsArguments(t *testing.T) {
+	c := newWireTestClient(t)
+
+	entries := callDiscoverTools(t, c, "catalog/brands/update")
+	require.Len(t, entries, 1)
+	require.NotEmpty(t, entries[0]["description"])
+
+	schema, ok := entries[0]["input_schema"].(map[string]any)
+	require.True(t, ok, "input_schema must be an object")
+	require.Contains(t, schema["properties"], "brand_id")
+	require.Contains(t, schema["properties"], "confirmed")
+	require.Contains(t, schema["required"], "brand_id")
 }
 
 // TestMCPWireProtocol_ExecuteToolRequiresToolPath exercises the meta-tool's
@@ -182,8 +197,8 @@ func TestMCPWireProtocol_ExecuteToolUnknownPathReturnsClearError(t *testing.T) {
 // TestMCPWireProtocol_ExecuteToolRunsRealHandlerValidation drives a real,
 // registered R1 tool handler over the wire — not just the meta-tool's own
 // early-exit branches — to prove handler dispatch and client-side validation
-// work end-to-end. It stays hermetic by tripping a cap that DEVELOPMENT.md
-// §2.5 documents as enforced "before any BigCommerce request fires"
+// work end-to-end. It stays hermetic by tripping a cap that
+// docs/components/categories.md documents, enforced "before any BigCommerce request fires"
 // (product_ids × category_ids <= 500 pairs), so the assertion below is
 // reached without any network call.
 func TestMCPWireProtocol_ExecuteToolRunsRealHandlerValidation(t *testing.T) {

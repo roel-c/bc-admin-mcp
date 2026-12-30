@@ -115,34 +115,23 @@ These variants sell for $22.00 (the product price), not $0.00. The `price: 0` is
 
 ### Impact on Our Code
 
-**Status:** Fixed (2026-04-13)
+`catalog/products/get` sets `has_variant_pricing` when any variant has `price != 0` (`internal/tools/catalog/products.go`). Comparing with the product price instead would wrongly flag inheriting variants.
 
-The original `has_variant_pricing` detection in `handleGet` (products.go) checked `v.Price != product.Price`, which incorrectly flagged `price: 0` variants as having different pricing when they're actually inheriting. This was fixed across three locations:
-
-| Location | Function | Change |
-|---|---|---|
-| `handleGet` | Variant pricing detection | `v.Price != product.Price` → `v.Price != 0` |
-| `previewBulkPriceUpdate` | Variant counting for preview | `v.Price != prod.Price` → `v.Price != 0` |
-| `updateVariantPrices` | Variant update filtering | `v.Price != prod.Price` → `v.Price != 0` |
-
-The fix uses `v.Price != 0` (not `v.Price != 0 && v.Price != product.Price`) because:
-- `price: 0` always means "inherit" — these variants should never be directly updated
-- When updating a product's base price, `price: 0` variants automatically inherit the new price
-- Only variants with an explicit merchant-set price (`> $0`) receive the adjustment
+`catalog/products/update` writes product fields only. Inheriting variants follow the new product price. Variants with their own price keep it, so change those with `catalog/variants/bulk_update`.
 
 ### Fields to Be Aware Of
 
 | Field | Meaning |
 |---|---|
 | `price` | The explicit variant price override. `0` = inherit from product. |
-| `calculated_price` | The actual selling price after inheritance, rules, and sale logic. Not currently fetched by our client. |
+| `calculated_price` | The actual selling price after inheritance, rules, and sale logic. |
 | `sale_price` | Explicit sale price override at variant level. Also supports `0` = inherit. |
 | `retail_price` | MSRP/compare-at price at variant level. |
 | `map_price` | Minimum advertised price. |
 
 ### Recommendation
 
-For operations that only need to know the selling price (e.g., reporting), request `calculated_price` via `include_fields` to get the true selling price. For mutation operations (price adjustments), our current approach of checking `v.Price != 0` is correct — it cleanly identifies which variants have explicit overrides vs inherited pricing.
+For operations that only need to know the selling price (e.g., reporting), request `calculated_price` via `include_fields` to get the true selling price. Before changing prices, check `price != 0` to find the variants with their own price.
 
 ---
 
@@ -513,7 +502,7 @@ The `catalog/categories/delete` and `catalog/categories/bulk_delete` tools (both
 ## 9. Parent Name Resolution Pattern
 
 **Discovered:** 2026-04-13 during category create and delete tool implementation
-**Affected files:** `internal/tools/catalog/categories.go`
+**Affected files:** `internal/tools/catalog/product_resolve.go`
 
 ### The Problem
 
@@ -521,22 +510,7 @@ BigCommerce category APIs require numeric `category_id` and `parent_id` values. 
 
 ### The Pattern
 
-Our category tools accept a `parent_name` (or `category_name`) string parameter as an alternative to the numeric ID. The server resolves the name to an ID via `SearchCategories`:
-
-```go
-func (c *Categories) resolveParentName(ctx context.Context, name string) (int, error) {
-    results, err := c.bc.SearchCategories(ctx, map[string]string{
-        "name": name,
-    })
-    if len(results) == 0 {
-        return 0, fmt.Errorf("no category found with name %q", name)
-    }
-    if len(results) > 1 {
-        return 0, fmt.Errorf("multiple categories match name %q (found %d); use category_id instead", name, len(results))
-    }
-    return results[0].ID, nil
-}
-```
+Category tools accept a name as an alternative to the numeric ID. `resolveCategoryByExactName` in `internal/tools/catalog/product_resolve.go` turns it into an ID.
 
 ### Ambiguity Handling
 
@@ -544,12 +518,7 @@ If the name matches **multiple** categories, the tool returns an error listing t
 
 ### Tools Using This Pattern
 
-| Tool | Name Parameter | ID Parameter | Usage |
-|---|---|---|---|
-| `catalog/categories/create` | `parent_name` | `parent_id` | Resolve parent for subcategory creation |
-| `catalog/categories/delete` | `category_name` | `category_id` | Resolve target for deletion |
-
-The two parameters are mutually exclusive in all cases — providing both is a validation error.
+The category create, bulk create, delete, move, reorder, product-list and metafield tools. Their arguments are on the [Categories](./components/categories.md) page. Pass a name or an ID, not both.
 
 ---
 

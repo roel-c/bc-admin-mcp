@@ -714,3 +714,16 @@ func TestFullRegistrationB2BRootIsGatedByFlag(t *testing.T) {
 		require.NotEmpty(t, entries, "discover_tools(%q) must not be empty", cat)
 	}
 }
+
+// TestFullRegistrationEveryToolIsDescribed checks that asking discover_tools for
+// any tool by path returns a description and an input schema.
+func TestFullRegistrationEveryToolIsDescribed(t *testing.T) {
+	reg := fullTestRegistry(t)
+	for _, path := range reg.ListToolPaths() {
+		entries, err := reg.Discover(path)
+		require.NoError(t, err, path)
+		require.Len(t, entries, 1, path)
+		require.NotEmpty(t, entries[0].Description, "%s has no description", path)
+		require.NotNil(t, entries[0].InputSchema, path)
+	}
+}

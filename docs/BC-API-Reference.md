@@ -3,14 +3,14 @@
 > **How to use this document:** this is a reference — jump to the numbered
 > section you need (browser find, or the Table of Contents below); it is not
 > meant to be read start to end. **Section numbers are stable** and
-> cross-referenced by other docs (e.g. `DEVELOPMENT.md` §§3-5 & 9) — do not
+> cross-referenced by other docs (e.g. the pages in `docs/components/`) — do not
 > renumber sections without checking those references.
 
 This file is the project's canonical map of the BigCommerce REST Management API: endpoints by category, optimizations, and best practices. Use it with the MCP server (`internal/bigcommerce/client.go`) and the official [Management API documentation](https://developer.bigcommerce.com/docs/rest-management) for authoritative field-level specs.
 
 **Project env vars:** `BC_STORE_HASH` maps to the `{store_hash}` segment in URLs below; `BC_AUTH_TOKEN` is the value for the `X-Auth-Token` header. See `AGENT.md` and `.env.example`.
 
-**Agent / MCP tooling:** For read vs write tiers, batch caps, and concurrency defaults, see **`DEVELOPMENT.md`** (summarizes Section 9 below with project policy).
+**Agent / MCP tooling:** For read vs write tiers, batch caps, and concurrency defaults, see **`DEVELOPMENT.md`** and the component pages.
 
 **BigCommerce API Reference** — Structured for Agentic / LLM Tool Use
 
@@ -93,9 +93,8 @@ Each API token must be granted specific scopes. The following scopes are needed 
 
 | Scope Name | Permission Level | Covers |
 |---|---|---|
-| `store_v2_products` | read/write | Products, variants, images, videos |
+| `store_v2_products` | read/write | Products, variants, images, videos, brands, category trees and assignments |
 | `store_v2_products_read_only` | read | Products (read) |
-| `store_catalog_categories` | read/write | Category trees, category assignments |
 | `store_v2_orders` | read/write | Orders, order products, shipments |
 | `store_v2_orders_read_only` | read | Orders (read) |
 | `store_v2_customers` | read/write | Customer accounts, addresses |
@@ -310,7 +309,7 @@ Scope required: `store_v2_products`
 ### 6.2 Catalog — Categories
 
 Base path: `/v3/catalog/trees`
-Scope required: `store_catalog_categories`
+Scope required: `store_v2_products`
 
 V3 category trees are the current standard. The older `/v3/catalog/categories` endpoints are deprecated but still functional.
 
@@ -1061,72 +1060,7 @@ Notable other Admin GraphQL surfaces (not yet MCP tools):
 
 ## 9. LLM Tool Design Guidelines
 
-This section describes how to translate BigCommerce API categories into tool definitions for an LLM agent.
-
-**Tool Naming Convention**
-
-Use the pattern: `{action}_{resource}` in snake_case.
-
-Examples: `get_products`, `bulk_update_products`, `upsert_price_records`, `create_order_shipment`
-
-**Recommended Tool Groupings**
-
-| Tool Group | Underlying APIs | Priority for Agentic Use |
-|---|---|---|
-| Catalog Read | `GET /products`, `/categories`, `/brands` | High — used before any write operation |
-| Product SEO Update | `PUT /products` (batch), metafields | High — core use case |
-| Inventory Management | `/inventory/items`, `/inventory/adjustments` | High |
-| Price Management | `/pricelists`, `/pricelists/{id}/records` | High (serial only) |
-| Order Management | `/orders`, `/orders/{id}/shipments` | High |
-| Category Management | `/catalog/trees`, `/catalog/trees/categories` | Medium |
-| Customer Data | `/customers`, `/segments` | Medium |
-| Content & Redirects | `/content/pages`, `/content/redirects` | Medium |
-| Store Settings | `/settings/SEO`, `/settings/storefront` | Low-Medium |
-| Webhook Management | `/hooks` | Low (setup only) |
-| Theme Management | `/themes` | Low |
-
-**Tool Definition Template** (for MCP or custom agent tool)
-
-```json
-{
-  "name": "bulk_update_products_seo",
-  "description": "Updates SEO fields (page_title, meta_description, search_keywords, custom_url) for up to 10 products in a single API call.",
-  "parameters": {
-    "products": {
-      "type": "array",
-      "maxItems": 10,
-      "items": {
-        "type": "object",
-        "required": ["id"],
-        "properties": {
-          "id": { "type": "integer" },
-          "page_title": { "type": "string", "maxLength": 250 },
-          "meta_description": { "type": "string", "maxLength": 650 },
-          "search_keywords": { "type": "string" },
-          "custom_url": {
-            "type": "object",
-            "properties": {
-              "url": { "type": "string" },
-              "is_customized": { "type": "boolean" }
-            }
-          }
-        }
-      }
-    }
-  }
-}
-```
-
-**Agent Safety Rules**
-
-1. Always GET before PUT/DELETE — never mutate data the agent hasn't first read and confirmed.
-2. Surface diffs for review — for bulk updates, show a before/after diff to the operator before committing.
-3. Hard limit on concurrent writes — cap write threads at 3-5 unless endpoint-specific documentation states higher is safe.
-4. Never parallelize price list upserts — always serial.
-5. Log all mutations — store request/response pairs with timestamps for audit and rollback.
-6. Prefer soft deletes — set `is_visible: false` on products rather than hard deleting; deleted products are unrecoverable.
-7. Paginate exhaustively before bulk writes — always pull all pages of a resource before deciding which records to modify.
-8. Honor `X-Rate-Limit-Requests-Left` — when remaining requests drop below 20, pause the batch until quota resets.
+This project's rules for designing tools are in the [development guide](./DEVELOPMENT.md): [tiers](./DEVELOPMENT.md#1-tool-tiers), [read and write rules](./DEVELOPMENT.md#3-rules-for-reads-and-writes) and [naming](./DEVELOPMENT.md#6-naming-tools).
 
 ---
 

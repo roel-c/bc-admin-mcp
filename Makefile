@@ -1,4 +1,4 @@
-.PHONY: build run run-http smoke smoke-msf test vet lint lint-install vuln vuln-install tools-install clean
+.PHONY: build run run-http smoke smoke-msf test docs vet lint lint-install vuln vuln-install tools-install clean
 
 BINARY := bc-mcp-server
 CMD    := ./cmd/server
@@ -26,6 +26,10 @@ run-http: build
 
 test:
 	go test ./... -v -count=1
+
+# Regenerate the tool tables in docs/ from the registry (CI fails if they are stale).
+docs:
+	go test ./internal/server -run 'TestDocs' -count=1 -update
 
 vet:
 	go vet ./...

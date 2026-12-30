@@ -5,7 +5,7 @@
 #   GET /v3/catalog/trees/categories?tree_id:in=… (& optional parent_id:in=…)
 #   catalog/channels/listings/list (GET /v3/channels/{id}/listings)
 #
-# Assignments vs listings (when to use which): docs/channel-assignments-vs-listings.md
+# Assignments vs listings (when to use which): docs/components/channels.md
 #
 # Usage: from repo root, with .env containing BC_STORE_HASH and BC_AUTH_TOKEN:
 #   ./scripts/smoke_msf_slice.sh
